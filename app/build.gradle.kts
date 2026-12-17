@@ -14,8 +14,8 @@ android {
         applicationId = "com.manhwarec.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.3"
+        versionCode = 2
+        versionName = "0.4"
     }
 
     buildTypes {
