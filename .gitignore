@@ -16,6 +16,10 @@ local.properties
 *.aab
 *.keystore
 *.jks
+*.p12
+*.pfx
+# Release signing settings (where the key is, its password)
+keystore.properties
 captures/
 .externalNativeBuild/
 .cxx/

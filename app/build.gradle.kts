@@ -1,8 +1,20 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Release signing. The key and its password never live in the repository: they come from
+// keystore.properties next to settings.gradle.kts (git-ignored) or from environment variables.
+// Without them, assembleRelease still builds, but the APK is unsigned and can't be installed.
+val signingProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun signingValue(key: String, env: String): String? =
+    signingProps.getProperty(key)?.takeIf { it.isNotBlank() } ?: providers.environmentVariable(env).orNull
 
 android {
     namespace = "com.manhwarec.app"
@@ -14,13 +26,28 @@ android {
         applicationId = "com.manhwarec.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.4"
+        versionCode = 3
+        versionName = "1.0"
+    }
+
+    signingConfigs {
+        val store = signingValue("storeFile", "MR_KEYSTORE")
+        if (store != null) create("release") {
+            storeFile = file(store)
+            storePassword = signingValue("storePassword", "MR_KEYSTORE_PASSWORD")
+            keyAlias = signingValue("keyAlias", "MR_KEY_ALIAS") ?: "manhwarec"
+            // A PKCS12 keystore (keytool's default) has one password for the store and the key.
+            keyPassword = signingValue("keyPassword", "MR_KEY_PASSWORD") ?: storePassword
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 removes unused code and makes the rest faster (Compose especially).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
