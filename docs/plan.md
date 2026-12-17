@@ -130,12 +130,14 @@ Two SQLite files on the phone, plus `history.db` on the server.
 - `series_xref` — `anilist_id`, `mal_id`, `mu_series_id`, `mangadex_uuid`, `mapping_confidence`
 - `md_link` — every Korean MangaDex entry's AniList/MAL/MangaUpdates links (used to map and cross-check IDs)
 - `stats_latest` — `anilist_id`, AniList `mean_score`, `popularity`, `favourites`, `trending`; MU `bayesian`, `votes`, `rank_week/month/year`, `old_rank_*`, `list_reading`; MangaDex `follows`, `bayesian`; `as_of`
-- `stats_delta` — `anilist_id`, `pop_7d_pct`, `pop_30d_pct`, `follows_7d_pct`, `follows_30d_pct`, `mu_rank_month_change`
-- `stats_trend` — `anilist_id`, `metric`, `points_json` (last 90 daily values for the chart)
-- `catalog_meta` — `built_at`, `schema_version`, source health flags
+- `stats_delta` — `anilist_id`, popularity and follows change over 7 and 30 days (absolute and %), `mu_rank_month_change`, `history_days`. Changes are scaled to exactly 7/30 days; the starting reading may sit ±2 days (7-day) or ±7 days (30-day) from the ideal day, so missing days don't blank them; no reading in that range → no value.
+- `stats_trend` — `anilist_id`, `metric` (`popularity`, `follows`, `mu_rank_month`), `start_date`, `points_json` (one value per day up to 90 days, `null` where there was no real reading)
+- `catalog_meta` — `built_at`, `schema_version` (2), `snapshot_date`, `history_days`, source health flags
+- Published next to it: `catalog-meta.json` (built_at, schema version, sha256, size) so the phone and `mr sync` download only when `built_at` changed and only a format they understand.
 
 **`history.db` (server only, append-only, in a GitHub Release)**
-- `snapshot` — `date`, `anilist_id`, every numeric stat above. PK (`date`, `anilist_id`).
+- `snapshot` — `date`, `anilist_id`, every numeric stat above, plus `mu_observed`/`md_observed` (the day those numbers were really fetched; differs from `date` when carried forward). PK (`date`, `anilist_id`). Trends and changes only use real readings.
+- `mu_alias` — MangaUpdates alternative titles per series, so series on the weekly rotation keep them in between.
 - `source_run` — `date`, `source`, `ok`, `items`, `errors`, `duration_s` (so a broken source is visible and its stats carried forward, not zeroed)
 - Weekly dated copy of `history.db` kept as a separate asset in case the rolling file is ever corrupted.
 
@@ -147,8 +149,10 @@ Two SQLite files on the phone, plus `history.db` on the server.
 3. MangaDex: page `originalLanguage[]=ko` to build the AL↔MU↔MAL map from `links` (verified to contain `al`, `mu`, `mal`); batch statistics (follows, bayesian).
 4. MangaUpdates: per-series `GET /v1/series/{id}` for rank positions/old positions, list counts, bayesian, associated names. Tiered: ongoing, new (<90 days), or top-N popular daily; the rest on a 7-day rotation. ~1 req/s.
 5. New KR series appear automatically because step 2 pulls the whole KR catalogue — no taste needed server-side, so your library never leaves the phone.
-6. Write today's snapshot, compute deltas/trends, build `catalog.db`, gzip, replace the `catalog-latest` release asset, upload `history.db`.
-7. If a source fails: mark it in `source_run`/`catalog_meta`, carry forward its last good numbers, still publish. The job fails loudly only if AniList fails.
+6. Write today's snapshot, compute deltas/trends, build `catalog.db`, gzip, replace the `catalog-latest` release asset, upload `history.db.gz` to the `history` release (+ one `history-YYYY-Www.db.gz` copy per week, last 8 kept).
+7. If a source fails: mark it in `source_run`/`catalog_meta`, carry forward its last good numbers (up to 21 days old), still publish. The job fails loudly only if AniList fails. The nightly job never answers a failing source from expired cached responses (the PC CLI may), so a failure is always recorded as one.
+
+MangaUpdates tiers (built in Phase 2): **daily** = AniList status RELEASING, started in the last 90 days, or top 600 by popularity; **first time** = never fetched; **weekly rotation** = everything else, `anilist_id mod 7` = day number `mod 7`; **overdue** = missed its rotation day. Capped at 4000 requests per run (~70 min). Measured: ~3,500 KR series have a MangaUpdates ID, ~850 of them ongoing, so a normal night is ~1,500 requests (~30 min); the first run fetches all of them once.
 
 **On the phone:** WorkManager checks once a night (Wi-Fi, battery not low) and downloads only if `built_at` changed. Settings has **Refresh data now**.
 
@@ -170,7 +174,7 @@ Two SQLite files on the phone, plus `history.db` on the server.
 3. **Community recs** — AniList rec edges from your library, weighted by your `w` and rec votes.
 4. **Quality prior** — blend of AniList mean score, MU Bayesian (vote-count aware), MangaDex Bayesian.
 5. **Popularity prior** — log popularity, small weight.
-6. **Momentum** — 30-day popularity/follows growth percentile; MU's `old_position` gives momentum from day one before our own history builds up.
+6. **Momentum** — growth from our own history: monthly gain ÷ (current size + prior), for AniList members and MangaDex follows, using the 30-day change or the 7-day change scaled to a month; percentile within the pool, averaged over the two. Without history: AniList trending and MU's `old_position` (monthly chart climb), as in Phase 1.
 
 **Exclusions:** anything in library (any status), tombstoned or "Not interested", non-KR, adult (setting, off by default), plus your filters (ongoing/completed, min chapters).
 
@@ -208,7 +212,7 @@ Two SQLite files on the phone, plus `history.db` on the server.
 - Tests: CSV parsing on your real export, base36 decoding, matcher thresholds, merge rules (raise-only chapters, never overwrite status/rating, tombstones).
 - **Done when:** you run two commands and get two top-20 lists with reasons, and eval beats the baseline.
 
-**Phase 2 — nightly pipeline**: `cli refresh` on GitHub Actions cron; snapshots in `history.db`; deltas/trends; publish `catalog.db.gz`; source-health reporting.
+**Phase 2 — nightly pipeline** (built): `cli refresh` on GitHub Actions cron; snapshots in `history.db`; deltas/trends; publish `catalog.db.gz`; source-health reporting; `cli sync` downloads the published catalogue for the PC.
 
 **Phase 3 — Android app, data + library first**: app shell, Room `user.db`, catalogue download (WorkManager + Refresh now), Import screen with review list, **My Library** (add via search on any title, edit status/chapters/rating, remove, filter/sort by status/rating/recently updated), **Rate Finished** flow, JSON export/backup. Re-import merge rules on device.
 
