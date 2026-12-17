@@ -45,8 +45,8 @@ class AppContext(val root: File, private val say: (String) -> Unit) : AutoClosea
     /** MangaDex cross-links from the catalogue, or fetched directly if there's no catalogue yet. */
     suspend fun mdIndex(catalog: LoadedCatalog): MdIndex {
         if (!catalog.md.isEmpty) return catalog.md
-        say("No catalogue yet; fetching MangaDex cross-links for ID checks…")
-        val links = mangaDex.crawlKorean { n, total -> if (n % 1000 == 0 || n == total) say("  $n / ${total ?: "?"}") }
+        say("No catalogue yet; fetching MangaDex cross-links for ID checks...")
+        val links = mangaDex.crawlKorean { n, _ -> if (n % 2000 == 0) say("  $n entries") }
         return MdIndex(links.map { MdLinkEntity(it.uuid, it.anilistId, it.malId, it.muSeriesId, it.title) })
     }
 

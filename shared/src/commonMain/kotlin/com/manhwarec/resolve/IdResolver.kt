@@ -13,6 +13,7 @@ import com.manhwarec.model.LibraryStatus
 import com.manhwarec.model.SeriesKey
 import com.manhwarec.model.SeriesRecord
 import com.manhwarec.sources.AniListApi
+import com.manhwarec.sources.MuSearchHit
 import com.manhwarec.sources.MuSeries
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
@@ -77,6 +78,8 @@ class IdResolver(
     /** Earlier manual choices: normalised MangaFire title -> AniList ID. */
     private val manual: Map<String, Int> = emptyMap(),
     private val log: (String) -> Unit = {},
+    /** MangaUpdates title search, to offer MangaUpdates-only matches for rows AniList doesn't know. */
+    private val muSearch: suspend (String) -> List<MuSearchHit> = { emptyList() },
 ) {
     private val muCache = mutableMapOf<Long, MuSeries?>()
     private val recCache = mutableMapOf<Int, SeriesRecord?>()
@@ -90,7 +93,7 @@ class IdResolver(
         byMal.values.forEach { recCache[it.anilistId] = it }
 
         val withMu = links.mapNotNull { it.mu }.distinct()
-        if (withMu.isNotEmpty()) log("MangaUpdates: looking up ${withMu.size} series (about ${withMu.size}s the first time)…")
+        if (withMu.isNotEmpty()) log("MangaUpdates: looking up ${withMu.size} series (about ${withMu.size}s the first time)...")
         withMu.forEachIndexed { i, id ->
             mu(id)
             if ((i + 1) % 25 == 0) log("  ${i + 1} / ${withMu.size}")
@@ -153,29 +156,44 @@ class IdResolver(
     private suspend fun fuzzy(row: CsvRow, l: RowLinks, mu: MuSeries?, prefix: String): Resolution {
         val queries = (listOf(row.title) + mu?.allTitles.orEmpty()).filter { it.isNotBlank() }.distinct()
         val local = titleIndex.candidates(queries)
-        val searched = (listOf(row.title) + listOfNotNull(mu?.title)).filter { it.isNotBlank() }.distinct().flatMap { q ->
+        val searchTerms = (listOf(row.title, row.title.replace(YEAR_SUFFIX, "")) + listOfNotNull(mu?.title))
+            .map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val searched = searchTerms.flatMap { q ->
             try { anilist.search(q, 8) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
         }.filter { it.format != "NOVEL" }
         searched.forEach { recCache[it.anilistId] = it }
         val cands = local + searched.map { MatchCandidate(SeriesKey.anilist(it.anilistId), listOf(it.displayTitle) + it.titles.all()) }
         val result = bestMatch(queries, cands)
+        var yearNote = ""
         if (result.confident) {
             val id = SeriesKey.anilistIdOf(result.best!!.key)
             val rec = id?.let { record(it) }
-            if (rec != null) return Resolution.Resolved(rec, ResolvedVia.FUZZY, result.score)
+            val clash = rec?.let { yearClash(row, mu, it) }
+            if (rec != null && clash == null) return Resolution.Resolved(rec, ResolvedVia.FUZZY, result.score)
+            if (clash != null) yearNote = " $clash"
         }
         val review = result.ranked.take(5).mapNotNull { (c, score) ->
             val id = SeriesKey.anilistIdOf(c.key) ?: return@mapNotNull null
             ReviewCandidate(id, null, recCache[id]?.displayTitle ?: titleIndex.displayTitle(c.key) ?: c.titles.first(), score)
         }.toMutableList()
-        if (l.mu != null) review += ReviewCandidate(null, l.mu, mu?.title ?: row.title, 0.0, "keep as MangaUpdates-only")
+        if (l.mu != null) {
+            review += ReviewCandidate(null, l.mu, mu?.title ?: row.title, 0.0, "keep as MangaUpdates-only")
+        } else {
+            val hits = try { muSearch(row.title.replace(YEAR_SUFFIX, "").trim()) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+            hits.map { h -> h to bestSimilarity(listOf(row.title), listOf(h.title)) }
+                .filter { it.second >= 0.6 }.sortedByDescending { it.second }.take(3)
+                .forEach { (h, score) ->
+                    review += ReviewCandidate(null, h.seriesId, "${h.title} (${listOfNotNull(h.type, h.year).joinToString(", ")})",
+                        score, "MangaUpdates only - not on AniList")
+                }
+        }
         val reason = when {
-            result.ranked.isEmpty() && l.mu != null -> ReviewReason.NOT_ON_ANILIST
+            result.ranked.isEmpty() && review.isNotEmpty() && review.none { it.anilistId != null } -> ReviewReason.NOT_ON_ANILIST
             !l.hasAny -> ReviewReason.NO_LINKS
             else -> ReviewReason.LOW_CONFIDENCE
         }
         val best = result.best?.let { " Best guess scored ${fmt(result.score)}" + (if (result.runnerUp != null) ", next ${fmt(result.runnerUpScore)}" else "") + "." } ?: ""
-        return Resolution.NeedsReview(reason, (prefix + reason.explain + "." + best).trim(), review)
+        return Resolution.NeedsReview(reason, (prefix + reason.explain + "." + best + yearNote).trim(), review)
     }
 
     /** Problems found when comparing a row's links with what the sites say. Empty = consistent. */
@@ -207,6 +225,13 @@ class IdResolver(
             }
         }
         return problems
+    }
+
+    /** A title match is not enough when the years say these are different releases (e.g. a 2025 remake). */
+    private fun yearClash(row: CsvRow, mu: MuSeries?, rec: SeriesRecord): String? {
+        val start = rec.startYear ?: return null
+        val claimed = YEAR_SUFFIX.find(row.title)?.groupValues?.get(1)?.toIntOrNull() ?: mu?.year ?: return null
+        return if (kotlin.math.abs(claimed - start) > 1) "Title matches \"${rec.displayTitle}\" but that started in $start, not $claimed." else null
     }
 
     private suspend fun conflictCandidates(rec: SeriesRecord, row: CsvRow, l: RowLinks, mu: MuSeries?): List<ReviewCandidate> {
@@ -246,6 +271,7 @@ class IdResolver(
     companion object {
         /** Minimum title agreement between two sites before their link pairing is trusted. */
         const val TITLE_AGREEMENT = 0.80
+        private val YEAR_SUFFIX = Regex("""\s*[(\[]\s*(\d{4})\s*[)\]]\s*$""")
         private fun fmt(d: Double) = ((d * 100).toInt() / 100.0).toString()
     }
 }

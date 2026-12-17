@@ -8,6 +8,7 @@ serialization = "1.13.0"
 coroutines = "1.11.0"
 kotlinCsv = "1.10.0"
 clikt = "5.2.1"
+slf4j = "2.0.20"
 
 [libraries]
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
@@ -21,6 +22,7 @@ kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-c
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlin-csv = { module = "com.github.doyaaaaaken:kotlin-csv", version.ref = "kotlinCsv" }
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
+slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

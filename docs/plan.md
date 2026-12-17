@@ -125,11 +125,10 @@ Two SQLite files on the phone, plus `history.db` on the server.
 - `feedback` — `anilist_id`, `kind` (NOT_INTERESTED / ADDED_FROM_REC), `created_at`
 
 **`catalog.db` (phone, read-only, replaced nightly; built by Actions)**
-- `series` — `anilist_id PK`, `display_title`, `country`, `format`, `status`, `chapters`, `start_date`, `is_adult`, `cover_url`, `synopsis`, `genres_json`, `updated_at`
-- `series_tag` — `anilist_id`, `tag_id`, `tag_name`, `rank` (0–100), `is_spoiler`
+- `series` — `anilist_id PK`, `display_title`, `country`, `format`, `popularity`, `record_json` (full AniList record: status, chapters, start year, adult flag, cover, synopsis, genres, tags with rank, community recommendations), `updated_at`
 - `series_title` — same shape as above (all AniList + MU alias titles) → used by in-app search and fuzzy matching
 - `series_xref` — `anilist_id`, `mal_id`, `mu_series_id`, `mangadex_uuid`, `mapping_confidence`
-- `community_rec` — `from_anilist_id`, `to_anilist_id`, `rating` (AniList rec votes)
+- `md_link` — every Korean MangaDex entry's AniList/MAL/MangaUpdates links (used to map and cross-check IDs)
 - `stats_latest` — `anilist_id`, AniList `mean_score`, `popularity`, `favourites`, `trending`; MU `bayesian`, `votes`, `rank_week/month/year`, `old_rank_*`, `list_reading`; MangaDex `follows`, `bayesian`; `as_of`
 - `stats_delta` — `anilist_id`, `pop_7d_pct`, `pop_30d_pct`, `follows_7d_pct`, `follows_30d_pct`, `mu_rank_month_change`
 - `stats_trend` — `anilist_id`, `metric`, `points_json` (last 90 daily values for the chart)

@@ -95,4 +95,21 @@ class IdResolverTest {
         assertIs<Resolution.Resolved>(out[0].resolution)
         assertEquals(ReviewReason.DUPLICATE, assertIs<Resolution.NeedsReview>(out[1].resolution).reason)
     }
+
+    @Test fun sameTitleDifferentYearIsNotAutoAccepted() = runTest {
+        val old = SeriesRecord(anilistId = 5, titles = SeriesTitles(english = "Old Saga"), country = "CN", format = "MANGA", startYear = 2019)
+        val r = IdResolver(FakeAniList(emptyList(), emptyList(), listOf(old)), { null }, MdIndex(emptyList()), TitleIndex(emptyMap()))
+            .resolve(listOf(row("Old Saga (2025)"))).single()
+        val review = assertIs<Resolution.NeedsReview>(r.resolution)
+        assertEquals(5, review.candidates.first().anilistId)
+    }
+
+    @Test fun mangaUpdatesOnlyMatchesAreOffered() = runTest {
+        val hit = com.manhwarec.sources.MuSearchHit(777L, "Lonely Hunter", "Manhwa", 2023)
+        val r = IdResolver(anilist, { null }, MdIndex(emptyList()), TitleIndex(emptyMap()), muSearch = { listOf(hit) })
+            .resolve(listOf(row("Lonely Hunter"))).single()
+        val review = assertIs<Resolution.NeedsReview>(r.resolution)
+        assertEquals(ReviewReason.NOT_ON_ANILIST, review.reason)
+        assertEquals(777L, review.candidates.single().muSeriesId)
+    }
 }

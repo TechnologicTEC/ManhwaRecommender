@@ -55,14 +55,14 @@ class CatalogueBuilder(
         val health = linkedMapOf<String, Boolean>()
         val errors = linkedMapOf<String, String>()
 
-        log("AniList: most popular Korean series…")
+        log("AniList: most popular Korean series...")
         val records = LinkedHashMap<Int, SeriesRecord>()
         anilist.krByPopularity(opts.popularEntries) { log("  $it") }.forEach { records[it.anilistId] = it }
-        log("AniList: newest Korean series…")
+        log("AniList: newest Korean series...")
         anilist.krNewest(opts.newestEntries) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
         val missingLibrary = opts.libraryAnilistIds - records.keys
         if (missingLibrary.isNotEmpty()) {
-            log("AniList: ${missingLibrary.size} library series not in those lists…")
+            log("AniList: ${missingLibrary.size} library series not in those lists...")
             anilist.byIds(missingLibrary).forEach { records[it.anilistId] = it }
         }
         health["anilist"] = true
@@ -70,8 +70,8 @@ class CatalogueBuilder(
         var mdLinks: List<MdXref> = emptyList()
         if (mangadex != null) {
             try {
-                log("MangaDex: Korean entries and their cross-site links…")
-                mdLinks = mangadex.crawlKorean { n, total -> log("  $n / ${total ?: "?"}") }
+                log("MangaDex: Korean entries and their cross-site links...")
+                mdLinks = mangadex.crawlKorean { n, _ -> if (n % 2000 == 0) log("  $n entries") }
                 health["mangadex-links"] = true
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 health["mangadex-links"] = false; errors["mangadex-links"] = e.message ?: e.toString()
@@ -95,7 +95,7 @@ class CatalogueBuilder(
         for (src in statsSources) {
             val targets = if (src.id == "mangaupdates") allTargets.filter { it.anilistId in muTargetIds } else allTargets
             try {
-                log("${src.id}: stats for ${targets.size} series…")
+                log("${src.id}: stats for ${targets.size} series...")
                 var lastShown = 0
                 val got = src.fetchStats(targets) { done, total ->
                     if (done - lastShown >= 50 || done == total) { log("  $done / $total"); lastShown = done }

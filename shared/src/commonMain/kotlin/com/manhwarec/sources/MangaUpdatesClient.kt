@@ -6,6 +6,8 @@ import com.manhwarec.net.RateLimiter
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 data class MuSeries(
     val seriesId: Long,
@@ -36,6 +38,16 @@ class MangaUpdatesClient(
         parse(http.get("https://api.mangaupdates.com/v1/series/$seriesId", limiter, ttlMs))
     } catch (e: HttpStatusException) {
         if (e.status == 404) null else throw e
+    }
+
+    /** Title search; used to offer MangaUpdates-only matches when AniList has nothing. */
+    suspend fun search(query: String, limit: Int = 8): List<MuSearchHit> {
+        val body = buildJsonObject { put("search", query); put("perpage", limit) }.toString()
+        val text = http.postJson("https://api.mangaupdates.com/v1/series/search", body, limiter, ttlMs)
+        return json.decodeFromString(MuSearchDto.serializer(), text).results.mapNotNull { r ->
+            val rec = r.record ?: return@mapNotNull null
+            MuSearchHit(rec.seriesId, rec.title, rec.type, rec.year?.take(4)?.toIntOrNull())
+        }
     }
 
     override suspend fun fetchStats(targets: List<StatsTarget>, progress: (Int, Int) -> Unit): Map<Int, SourceStats> {
@@ -85,6 +97,17 @@ fun MuSeries.toStats() = SourceStats(
     muOldRankWeek = oldRankWeek, muOldRankMonth = oldRankMonth, muOldRankYear = oldRankYear,
     muListReading = listReading, muLatestChapter = latestChapter, altTitles = allTitles,
 )
+
+data class MuSearchHit(val seriesId: Long, val title: String, val type: String?, val year: Int?)
+
+@Serializable internal data class MuSearchRecord(
+    @SerialName("series_id") val seriesId: Long,
+    val title: String = "",
+    val type: String? = null,
+    val year: String? = null,
+)
+@Serializable internal data class MuSearchResult(val record: MuSearchRecord? = null)
+@Serializable internal data class MuSearchDto(val results: List<MuSearchResult> = emptyList())
 
 @Serializable internal data class MuAssoc(val title: String? = null)
 @Serializable internal data class MuRankPos(val week: Int? = null, val month: Int? = null, val year: Int? = null)

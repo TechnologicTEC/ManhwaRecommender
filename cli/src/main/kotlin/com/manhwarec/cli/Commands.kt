@@ -56,7 +56,8 @@ class ImportCmd : MrCommand("import", "Import a MangaFire CSV export (default: t
         val catalogTitles = catalog.series.mapKeys { SeriesKey.anilist(it.key) }
             .mapValues { (k, s) -> listOf(s.record.displayTitle) + catalog.titles[s.anilistId].orEmpty() + libTitles[k].orEmpty() }
         val index = TitleIndex(libTitles + catalogTitles)
-        val resolver = IdResolver(anilist, { mangaUpdates.series(it) }, mdIndex(catalog), index, userDb.manualChoices(), log = { echo(it) })
+        val resolver = IdResolver(anilist, { mangaUpdates.series(it) }, mdIndex(catalog), index, userDb.manualChoices(),
+            log = { echo(it) }, muSearch = { mangaUpdates.search(it) })
         val report = ImportService(userDb) { echo(it) }.import(rows, f.name, sha256(text), resolver)
 
         echo("")
@@ -87,7 +88,7 @@ class ReviewCmd : MrCommand("review", "Confirm or pick the right series for doub
             echo("[${n + 1}/${items.size}] \"${row.title}\"  (CSV line ${row.line}, ${row.folder}, ${row.chapters} ch)")
             echo("    ${item.reason}: ${item.detail}")
             cands.forEachIndexed { i, c ->
-                val where = c.anilistId?.let { "https://anilist.co/manga/$it" } ?: c.muSeriesId?.let { "MangaUpdates ${it.toString(36)}" } ?: ""
+                val where = c.anilistId?.let { "https://anilist.co/manga/$it" } ?: c.muSeriesId?.let { "https://mangaupdates.com/series/${it.toString(36).padStart(7, '0')}" } ?: ""
                 val score = if (c.score > 0) " match ${"%.2f".format(c.score)}" else ""
                 echo("    ${i + 1}) ${c.title}  $where$score${if (c.note.isNotEmpty()) "  (${c.note})" else ""}")
             }
@@ -216,7 +217,7 @@ class EvalCmd : MrCommand("eval", "Holdout test: hide some series you liked and 
         val library = userDb.libraryItems(catalog)
         val eligible = catalog.series.values.filter(rec::isEligible).map { it.anilistId }.toSet()
         val popularity = catalog.series.mapValues { it.value.record.popularity ?: 0 }
-        echo("Running $folds folds…")
+        echo("Running $folds folds...")
         val r = evaluate(rec, library, eligible, popularity, cfg, folds)
         echo("")
         echo("Positive series usable for the test: ${r.eligiblePositives}; hidden per fold: ${r.hiddenPerFold}")
