@@ -7,13 +7,11 @@ import com.manhwarec.db.CatalogDatabase
 import com.manhwarec.db.DatabaseFactory
 import com.manhwarec.db.MdLinkEntity
 import com.manhwarec.net.CachedHttp
+import com.manhwarec.net.defaultHttpClient
 import com.manhwarec.rec.RecConfig
 import com.manhwarec.sources.AniListClient
 import com.manhwarec.sources.MangaDexClient
 import com.manhwarec.sources.MangaUpdatesClient
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.HttpTimeout
 import kotlinx.serialization.json.Json
 import java.io.File
 
@@ -52,14 +50,9 @@ class AppContext(
         if (historyLazy.isInitialized()) runCatching { historyDb.close() }
     }
 
-    private val clientLazy = lazy {
-        HttpClient(OkHttp) {
-            expectSuccess = false
-            install(HttpTimeout) { requestTimeoutMillis = 90_000; connectTimeoutMillis = 30_000 }
-        }
-    }
-    private val client by clientLazy
-    private val http by lazy { CachedHttp(client, cacheDb.cache(), log = { say("  $it") }, staleFallback = staleFallback) }
+    private val clientLazy = lazy { defaultHttpClient() }
+    val httpClient by clientLazy
+    private val http by lazy { CachedHttp(httpClient, cacheDb.cache(), log = { say("  $it") }, staleFallback = staleFallback) }
     val anilist by lazy { AniListClient(http, log = say) }
     val mangaUpdates by lazy { MangaUpdatesClient(http) }
     val mangaDex by lazy { MangaDexClient(http) }
@@ -84,7 +77,7 @@ class AppContext(
         closeCatalog()
         closeHistory()
         if (cacheLazy.isInitialized()) runCatching { cacheDb.close() }
-        if (clientLazy.isInitialized()) runCatching { client.close() }
+        if (clientLazy.isInitialized()) runCatching { httpClient.close() }
     }
 
     companion object {

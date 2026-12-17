@@ -8,50 +8,25 @@ import com.github.ajalt.clikt.parameters.types.int
 import com.manhwarec.catalog.BuildOptions
 import com.manhwarec.catalog.BuildReport
 import com.manhwarec.catalog.CatalogueBuilder
+import com.manhwarec.catalog.CATALOG_ASSET
+import com.manhwarec.catalog.CatalogManifest
+import com.manhwarec.catalog.CatalogSyncer
+import com.manhwarec.catalog.DEFAULT_REPO
+import com.manhwarec.catalog.JavaCatalogSyncIo
+import com.manhwarec.catalog.MANIFEST_ASSET
 import com.manhwarec.catalog.MuScheduleOptions
-import com.manhwarec.db.CATALOG_SCHEMA_VERSION
+import com.manhwarec.catalog.SyncResult
+import com.manhwarec.catalog.catalogReleaseUrl
+import com.manhwarec.catalog.manifestJson
+import com.manhwarec.catalog.sha256File
 import com.manhwarec.db.DatabaseFactory
 import com.manhwarec.history.Day
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.io.File
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
-import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
-
-/** Describes a published catalogue; downloaded first so `sync` (and later the phone) can skip unchanged ones. */
-@Serializable
-data class CatalogManifest(
-    @SerialName("built_at") val builtAt: Long,
-    @SerialName("schema_version") val schemaVersion: Int,
-    @SerialName("snapshot_date") val snapshotDate: String,
-    @SerialName("history_days") val historyDays: Int,
-    val series: Int,
-    @SerialName("series_with_changes") val seriesWithChanges: Int,
-    @SerialName("source_health") val sourceHealth: Map<String, Boolean>,
-    /** Of catalog.db.gz. */
-    val sha256: String,
-    @SerialName("size_gz") val sizeGz: Long,
-    val size: Long,
-)
-
-private val manifestJson = Json { prettyPrint = true; ignoreUnknownKeys = true }
-
-const val DEFAULT_REPO = "TechnologicTEC/ManhwaRecommender"
-const val CATALOG_ASSET = "catalog.db.gz"
-const val MANIFEST_ASSET = "catalog-meta.json"
 
 /**
  * The nightly job (GitHub Actions). Public series data only: it never opens a library, and by
@@ -156,83 +131,46 @@ class SyncCmd : MrCommand("sync", "Download the latest catalogue built by the ni
         .default(System.getenv("MR_REPO") ?: DEFAULT_REPO)
     private val force by option("--force", help = "Download even if it hasn't changed").flag()
 
-    private val http: HttpClient = HttpClient.newBuilder()
-        .followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofSeconds(30)).build()
-
     override suspend fun AppContext.body() {
-        val base = "https://github.com/$repo/releases/download/catalog-latest"
-        val manifest = try {
-            manifestJson.decodeFromString(CatalogManifest.serializer(), getText("$base/$MANIFEST_ASSET"))
-        } catch (e: Exception) {
-            echo("Couldn't read the published catalogue's description: ${e.message}")
-            echo("Has the nightly job run yet? See https://github.com/$repo/actions")
-            throw ProgramResult(1)
-        }
-        if (manifest.schemaVersion != CATALOG_SCHEMA_VERSION) {
-            val what = if (manifest.schemaVersion > CATALOG_SCHEMA_VERSION) "newer than this program understands; update it (git pull, then gradlew.bat :cli:installDist)"
-                else "older than this program expects; wait for the next nightly run"
-            echo("The published catalogue (format ${manifest.schemaVersion}) is $what. Your current catalogue is unchanged.")
-            throw ProgramResult(1)
-        }
-        val local = if (catalogFile.exists()) runCatching { catalogDb.catalog().meta().associate { it.key to it.value }["built_at"] }.getOrNull() else null
-        if (!force && local == manifest.builtAt.toString()) {
-            echo("Already up to date (built ${whenText(manifest.builtAt)}).")
-            return
-        }
-
-        echo("Downloading catalogue built ${whenText(manifest.builtAt)} (${manifest.sizeGz / 1024} KB)...")
         dataDir.mkdirs()
-        val gz = File(dataDir, "catalog.db.gz.download")
-        val fresh = File(dataDir, "catalog.db.new")
-        try {
-            download("$base/$CATALOG_ASSET", gz)
-            if (gz.length() != manifest.sizeGz || sha256(gz) != manifest.sha256) {
-                echo("The download doesn't match its description (the nightly job may be uploading right now). Try again in a few minutes.")
+        val syncer = CatalogSyncer(
+            JavaCatalogSyncIo(httpClient), catalogFile.path,
+            localBuiltAt = {
+                if (catalogFile.exists()) catalogDb.catalog().meta().firstOrNull { it.key == "built_at" }?.value?.toLongOrNull() else null
+            },
+            closeCatalog = { closeCatalog() },
+            baseUrl = catalogReleaseUrl(repo),
+            log = { echo(it) },
+        )
+        when (val r = syncer.sync(force)) {
+            is SyncResult.UpToDate -> { echo("Already up to date (built ${whenText(r.manifest.builtAt)})."); return }
+            is SyncResult.WrongFormat -> {
+                val what = if (r.newer) "newer than this program understands; update it (git pull, then gradlew.bat :cli:installDist)"
+                    else "older than this program expects; wait for the next nightly run"
+                echo("The published catalogue (format ${r.manifest.schemaVersion}) is $what. Your current catalogue is unchanged.")
                 throw ProgramResult(1)
             }
-            GZIPInputStream(gz.inputStream().buffered()).use { z -> fresh.outputStream().use { z.copyTo(it) } }
-            check(fresh.inputStream().use { String(it.readNBytes(15), Charsets.US_ASCII) } == "SQLite format 3") { "not a database file" }
-
-            closeCatalog()
-            listOf("", "-wal", "-shm", "-journal").forEach { File(catalogFile.path + it).delete() }
-            Files.move(fresh.toPath(), catalogFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: ProgramResult) { throw e } catch (e: Exception) {
-            echo("Download failed: ${e.message ?: e}. Your current catalogue is unchanged.")
-            throw ProgramResult(1)
-        } finally {
-            gz.delete(); fresh.delete()
+            is SyncResult.Failed -> {
+                echo(when (r.reason) {
+                    SyncResult.FailReason.NO_MANIFEST -> "Couldn't read the published catalogue's description: ${r.detail}\n" +
+                        "Has the nightly job run yet? See https://github.com/$repo/actions"
+                    SyncResult.FailReason.MISMATCH -> "The download doesn't match its description (the nightly job may be uploading right now). Try again in a few minutes."
+                    SyncResult.FailReason.DOWNLOAD -> "Download failed: ${r.detail}. Your current catalogue is unchanged."
+                })
+                throw ProgramResult(1)
+            }
+            is SyncResult.Installed -> {
+                val c = catalog()
+                echo("Installed (built ${whenText(r.manifest.builtAt)}): ${c.series.size} series, snapshot of ${c.meta["snapshot_date"]}, " +
+                    "${c.meta["history_days"]} day(s) of history, ${c.series.values.count { it.delta?.hasChange == true }} series with 7/30-day changes.")
+                val failed = r.manifest.sourceHealth.filterValues { !it }.keys
+                if (failed.isNotEmpty()) echo("Note: ${failed.joinToString()} failed on that run; their numbers are from earlier days.")
+            }
         }
-
-        val c = catalog()
-        echo("Installed: ${c.series.size} series, snapshot of ${c.meta["snapshot_date"]}, ${c.meta["history_days"]} day(s) of history, " +
-            "${c.series.values.count { it.delta?.hasChange == true }} series with 7/30-day changes.")
-        val failed = manifest.sourceHealth.filterValues { !it }.keys
-        if (failed.isNotEmpty()) echo("Note: ${failed.joinToString()} failed on that run; their numbers are from earlier days.")
     }
-
-    private fun getText(url: String): String {
-        val resp = http.send(request(url), HttpResponse.BodyHandlers.ofString())
-        if (resp.statusCode() != 200) error("HTTP ${resp.statusCode()} for $url")
-        return resp.body()
-    }
-
-    private fun download(url: String, to: File) {
-        val resp = http.send(request(url), HttpResponse.BodyHandlers.ofFile(to.toPath()))
-        if (resp.statusCode() != 200) error("HTTP ${resp.statusCode()} for $url")
-    }
-
-    private fun request(url: String) = HttpRequest.newBuilder(URI(url)).timeout(Duration.ofMinutes(5))
-        .header("User-Agent", "ManhwaRecommender/0.1 (personal, non-commercial)").GET().build()
 
     private fun whenText(ms: Long): String =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(ms))
 }
 
-fun sha256(file: File): String {
-    val md = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-        val buf = ByteArray(1 shl 16)
-        while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
-    }
-    return md.digest().joinToString("") { "%02x".format(it) }
-}
+fun sha256(file: File): String = sha256File(file)
