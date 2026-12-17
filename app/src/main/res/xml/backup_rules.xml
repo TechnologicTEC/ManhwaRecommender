@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Only the library is backed up; the catalogue and caches are re-downloaded. -->
+<full-backup-content>
+    <include domain="database" path="user.db" />
+</full-backup-content>

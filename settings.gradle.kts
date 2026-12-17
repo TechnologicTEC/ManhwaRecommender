@@ -12,4 +12,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "ManhwaRecommender"
-include(":shared", ":cli")
+include(":shared", ":cli", ":app")

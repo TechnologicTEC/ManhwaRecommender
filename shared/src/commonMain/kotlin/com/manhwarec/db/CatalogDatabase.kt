@@ -123,6 +123,9 @@ data class StatsTrendEntity(
 @Entity(tableName = "catalog_meta")
 data class CatalogMetaEntity(@PrimaryKey val key: String, val value: String)
 
+/** Just enough of a catalogue series for search lists, without decoding its full record. */
+data class CatalogSeriesHead(val anilistId: Int, val displayTitle: String, val popularity: Int?)
+
 @Dao
 abstract class CatalogDao {
     @Query("SELECT * FROM series") abstract suspend fun series(): List<CatalogSeriesEntity>
@@ -135,6 +138,9 @@ abstract class CatalogDao {
     @Query("SELECT * FROM stats_trend WHERE anilistId = :anilistId") abstract suspend fun trends(anilistId: Int): List<StatsTrendEntity>
     @Query("SELECT COUNT(*) FROM stats_trend") abstract suspend fun trendCount(): Int
     @Query("SELECT COUNT(*) FROM series") abstract suspend fun seriesCount(): Int
+    @Query("SELECT anilistId, displayTitle, popularity FROM series") abstract suspend fun heads(): List<CatalogSeriesHead>
+    @Query("SELECT * FROM series WHERE anilistId IN (:ids)") abstract suspend fun seriesByIds(ids: List<Int>): List<CatalogSeriesEntity>
+    @Query("SELECT * FROM series_xref WHERE anilistId IN (:ids)") abstract suspend fun xrefsByIds(ids: List<Int>): List<SeriesXrefEntity>
 
     @Query("DELETE FROM series") protected abstract suspend fun clearSeries()
     @Query("DELETE FROM series_title") protected abstract suspend fun clearTitles()
