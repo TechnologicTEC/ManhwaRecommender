@@ -20,7 +20,7 @@ class FeatureSpace(records: Collection<SeriesRecord>, private val cfg: RecConfig
     fun raw(r: SeriesRecord): Map<String, Double> {
         val out = HashMap<String, Double>()
         r.genres.forEach { out["g:$it"] = 1.0 }
-        r.tags.filter { it.rank >= cfg.minTagRank }.forEach { out["t:${it.name}"] = it.rank / 100.0 }
+        r.tags.filter { it.rank >= cfg.minTagRank && it.name !in cfg.ignoredTags }.forEach { out["t:${it.name}"] = it.rank / 100.0 }
         return out
     }
 
@@ -39,6 +39,16 @@ class FeatureSpace(records: Collection<SeriesRecord>, private val cfg: RecConfig
             return s
         }
 
+        /** Dot product and how many features the two vectors share. */
+        fun dotShared(a: SparseVec, b: SparseVec): Pair<Double, Int> {
+            val (small, big) = if (a.size <= b.size) a to b else b to a
+            var s = 0.0
+            var n = 0
+            for ((k, v) in small) { val o = big[k] ?: continue; s += v * o; n++ }
+            return s to n
+        }
+
         fun label(feature: String) = feature.substringAfter(':')
+        fun isTag(feature: String) = feature.startsWith("t:")
     }
 }

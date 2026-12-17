@@ -115,7 +115,7 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
 
         val raws = pool.map { s ->
             val v = vectors.getValue(s.anilistId)
-            val sims = positives.map { (item, w, lv) -> Triple(item, w, FeatureSpace.dot(lv, v)) }
+            val sims = positives.map { (item, w, lv) -> Triple(item, w, similarity(lv, v)) }
             val top = sims.sortedByDescending { it.second * it.third }.take(cfg.neighbourCount)
             val neighbours = if (top.isEmpty()) 0.0 else top.sumOf { it.second * it.third } / top.size
             val near = sims.filter { it.third >= cfg.reasonSimilarity }.sortedByDescending { it.second * it.third }
@@ -127,7 +127,7 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
             }
             Raw(
                 s = s,
-                taste = FeatureSpace.dot(profile, v),
+                taste = FeatureSpace.dot(profile, v) * v.size / (v.size + cfg.overlapShrink),
                 neighbours = neighbours,
                 near = near,
                 community = contributions.sumOf { it.second },
@@ -177,14 +177,18 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
         fun name(i: LibraryItem) = "${i.title} (${i.status.reasonLabel(i.rating)})"
 
         if (near.isNotEmpty()) {
-            reasons += contribution(NEIGHBOURS) to "Similar to ${near.joinToString(" and ") { name(it.first) }}"
+            // Closest series in your library: the concrete face of the taste and similarity parts.
+            reasons += (contribution(NEIGHBOURS) + contribution(TASTE)) to "Similar to ${near.joinToString(" and ") { name(it.first) }}"
         }
         if (communityFrom.isNotEmpty() && (comps[COMMUNITY] ?: 0.0) >= 0.6) {
             reasons += contribution(COMMUNITY) to "AniList readers of ${communityFrom.joinToString(" and ") { it.title }} recommend it"
         }
         val v = vectors.getValue(s.anilistId)
-        val shared = v.keys.mapNotNull { f -> (profile[f] ?: 0.0).let { p -> if (p > 0) f to p * v.getValue(f) else null } }
-            .sortedByDescending { it.second }.take(3).map { FeatureSpace.label(it.first) }
+        // Prefer specific tags ("Murim", "Regression") over broad genres in the explanation.
+        val shared = v.keys.filter { FeatureSpace.label(it) !in cfg.reasonSkipTags }
+            .mapNotNull { f -> (profile[f] ?: 0.0).let { p -> if (p > 0) f to p * v.getValue(f) else null } }
+            .sortedWith(compareByDescending<Pair<String, Double>> { FeatureSpace.isTag(it.first) }.thenByDescending { it.second })
+            .take(3).map { FeatureSpace.label(it.first) }
         if (shared.isNotEmpty()) reasons += contribution(TASTE) * 0.9 to "Matches your taste: ${shared.joinToString(", ")}"
 
         val st = s.stats
@@ -197,15 +201,22 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
                 reasons += contribution(QUALITY) to "Rated ${fmt1(st.mdBayesian)} on MangaDex"
         }
         if (muGain != null && muGain >= 0.25 && st?.muOldRankMonth != null && st.muRankMonth != null) {
-            reasons += contribution(MOMENTUM) to "Climbing MangaUpdates' monthly chart: #${st.muOldRankMonth} → #${st.muRankMonth}"
+            reasons += contribution(MOMENTUM) to "Climbing MangaUpdates' monthly chart: #${st.muOldRankMonth} -> #${st.muRankMonth}"
         } else if ((comps[MOMENTUM] ?: 0.0) >= 0.9 && (s.record.trending ?: 0) > 0) {
             reasons += contribution(MOMENTUM) to "Trending on AniList right now"
         }
         if ((comps[POPULARITY] ?: 0.0) >= 0.95 && s.record.popularity != null) {
             reasons += contribution(POPULARITY) to "Widely read: ${compact(s.record.popularity)} AniList members"
         }
-        return reasons.sortedByDescending { it.first }.take(3).map { it.second }
+        // Only parts that actually moved the score are given as reasons.
+        return reasons.filter { it.first > 0.0 }.sortedByDescending { it.first }.take(3).map { it.second }
             .ifEmpty { listOf("Popular and well rated among Korean series you haven't read") }
+    }
+
+    /** Cosine similarity shrunk by how many features the two series actually share. */
+    private fun similarity(a: SparseVec, b: SparseVec): Double {
+        val (dot, shared) = FeatureSpace.dotShared(a, b)
+        return dot * shared / (shared + cfg.overlapShrink)
     }
 
     private fun knownChapters(s: CatalogSeries): Int? = s.record.chapters ?: s.stats?.muLatestChapter

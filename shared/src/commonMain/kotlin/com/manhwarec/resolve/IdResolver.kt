@@ -155,14 +155,14 @@ class IdResolver(
 
     private suspend fun fuzzy(row: CsvRow, l: RowLinks, mu: MuSeries?, prefix: String): Resolution {
         val queries = (listOf(row.title) + mu?.allTitles.orEmpty()).filter { it.isNotBlank() }.distinct()
-        val local = titleIndex.candidates(queries)
+        val local = titleIndex.candidates(queries, minScore = 0.7)
         val searchTerms = (listOf(row.title, row.title.replace(YEAR_SUFFIX, "")) + listOfNotNull(mu?.title))
             .map { it.trim() }.filter { it.isNotBlank() }.distinct()
         val searched = searchTerms.flatMap { q ->
             try { anilist.search(q, 8) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
         }.filter { it.format != "NOVEL" }
         searched.forEach { recCache[it.anilistId] = it }
-        val cands = local + searched.map { MatchCandidate(SeriesKey.anilist(it.anilistId), listOf(it.displayTitle) + it.titles.all()) }
+        val cands = local + searched.filter { r -> bestSimilarity(queries, r.titles.all()) >= 0.7 }.map { MatchCandidate(SeriesKey.anilist(it.anilistId), listOf(it.displayTitle) + it.titles.all()) }
         val result = bestMatch(queries, cands)
         var yearNote = ""
         if (result.confident) {
@@ -180,8 +180,9 @@ class IdResolver(
             review += ReviewCandidate(null, l.mu, mu?.title ?: row.title, 0.0, "keep as MangaUpdates-only")
         } else {
             val hits = try { muSearch(row.title.replace(YEAR_SUFFIX, "").trim()) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
-            hits.map { h -> h to bestSimilarity(listOf(row.title), listOf(h.title)) }
-                .filter { it.second >= 0.6 }.sortedByDescending { it.second }.take(3)
+            hits.filter { it.type != null && it.type !in setOf("Novel", "Doujinshi") }
+                .map { h -> h to bestSimilarity(listOf(row.title), listOfNotNull(h.title, h.hitTitle)) }
+                .filter { it.second >= 0.7 }.sortedByDescending { it.second }.take(3)
                 .forEach { (h, score) ->
                     review += ReviewCandidate(null, h.seriesId, "${h.title} (${listOfNotNull(h.type, h.year).joinToString(", ")})",
                         score, "MangaUpdates only - not on AniList")

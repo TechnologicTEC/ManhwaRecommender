@@ -46,7 +46,7 @@ class MangaUpdatesClient(
         val text = http.postJson("https://api.mangaupdates.com/v1/series/search", body, limiter, ttlMs)
         return json.decodeFromString(MuSearchDto.serializer(), text).results.mapNotNull { r ->
             val rec = r.record ?: return@mapNotNull null
-            MuSearchHit(rec.seriesId, rec.title, rec.type, rec.year?.take(4)?.toIntOrNull())
+            MuSearchHit(rec.seriesId, rec.title, rec.type, rec.year?.take(4)?.toIntOrNull(), r.hitTitle)
         }
     }
 
@@ -98,7 +98,7 @@ fun MuSeries.toStats() = SourceStats(
     muListReading = listReading, muLatestChapter = latestChapter, altTitles = allTitles,
 )
 
-data class MuSearchHit(val seriesId: Long, val title: String, val type: String?, val year: Int?)
+data class MuSearchHit(val seriesId: Long, val title: String, val type: String?, val year: Int?, val hitTitle: String? = null)
 
 @Serializable internal data class MuSearchRecord(
     @SerialName("series_id") val seriesId: Long,
@@ -106,7 +106,7 @@ data class MuSearchHit(val seriesId: Long, val title: String, val type: String?,
     val type: String? = null,
     val year: String? = null,
 )
-@Serializable internal data class MuSearchResult(val record: MuSearchRecord? = null)
+@Serializable internal data class MuSearchResult(val record: MuSearchRecord? = null, @SerialName("hit_title") val hitTitle: String? = null)
 @Serializable internal data class MuSearchDto(val results: List<MuSearchResult> = emptyList())
 
 @Serializable internal data class MuAssoc(val title: String? = null)

@@ -52,6 +52,15 @@ data class RecConfig(
     val minTagRank: Int = 30,
     /** How many of your closest series make up the "similar to" score. */
     val neighbourCount: Int = 3,
+    /** Format tags that say nothing about taste. */
+    val ignoredTags: Set<String> = setOf("Long Strip", "Full Color", "Webtoon"),
+    /** Tags too common to explain anything; still used for scoring, never shown as a reason. */
+    val reasonSkipTags: Set<String> = setOf("Male Protagonist", "Female Protagonist", "Heterosexual", "Primarily Male Cast", "Primarily Female Cast"),
+    /**
+     * Similarity is shrunk by shared / (shared + this), so two series that only share "Action, Fantasy"
+     * don't look identical. Higher = more evidence needed.
+     */
+    val overlapShrink: Double = 3.0,
     /** Below this similarity a series isn't named in a "similar to" reason. */
     val reasonSimilarity: Double = 0.45,
 )

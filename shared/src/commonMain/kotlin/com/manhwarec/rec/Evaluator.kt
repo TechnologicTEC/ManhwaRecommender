@@ -71,3 +71,55 @@ fun evaluate(
         droppedCount = droppedPct.size,
     )
 }
+
+data class TuneResult(val weights: ComponentWeights, val hitRate20: Double, val hitRate50: Double) {
+    val objective get() = (hitRate20 + hitRate50) / 2
+}
+
+/**
+ * Grid-searches the six component weights on holdout folds. The parts of each score don't depend on
+ * the weights, so each fold is scored once and every weight combination is just a re-ranking.
+ */
+fun tuneWeights(
+    recommender: Recommender,
+    library: List<LibraryItem>,
+    eligibleIds: Set<Int>,
+    cfg: RecConfig = RecConfig(),
+    folds: Int = 10,
+    holdout: Double = 0.2,
+    seed: Int = 1000,
+    grid: List<ComponentWeights> = defaultGrid(),
+): List<TuneResult> {
+    val positives = library.filter { it.anilistId in eligibleIds && libraryWeight(it, cfg) > 0 }
+    val hideN = (positives.size * holdout).toInt().coerceAtLeast(1)
+    val rnd = Random(seed)
+    val keys = ComponentWeights().asMap().keys.toList()
+    // Per fold: component matrix (items x parts) and which rows are hidden positives.
+    val foldData = (0 until folds).map {
+        val hidden = positives.shuffled(rnd).take(hideN).mapNotNull { it.anilistId }.toSet()
+        val items = recommender.recommend(library.filter { it.anilistId !in hidden }, emptySet(), limit = Int.MAX_VALUE).items
+        val matrix = items.map { r -> DoubleArray(keys.size) { k -> r.components[keys[k]] ?: 0.5 } }
+        val isHidden = items.map { it.series.anilistId in hidden }
+        Triple(matrix, isHidden, hidden.size)
+    }
+    return grid.map { w ->
+        val wv = keys.map { w.asMap().getValue(it) }.toDoubleArray()
+        var h20 = 0.0; var h50 = 0.0
+        for ((matrix, isHidden, n) in foldData) {
+            val order = matrix.indices.sortedByDescending { i -> var s = 0.0; for (k in wv.indices) s += wv[k] * matrix[i][k]; s }
+            h20 += order.take(20).count { isHidden[it] }.toDouble() / n
+            h50 += order.take(50).count { isHidden[it] }.toDouble() / n
+        }
+        TuneResult(w, h20 / folds, h50 / folds)
+    }.sortedByDescending { it.objective }
+}
+
+fun defaultGrid(): List<ComponentWeights> {
+    val out = mutableListOf<ComponentWeights>()
+    for (t in listOf(0.1, 0.2, 0.3, 0.4)) for (n in listOf(0.0, 0.1, 0.2, 0.3)) for (c in listOf(0.1, 0.2, 0.3, 0.4))
+        for (q in listOf(0.0, 0.1, 0.2)) for (p in listOf(0.0, 0.1, 0.2, 0.3)) for (m in listOf(0.0, 0.05, 0.1, 0.2)) {
+            val sum = t + n + c + q + p + m
+            out += ComponentWeights(t / sum, n / sum, c / sum, q / sum, p / sum, m / sum)
+        }
+    return out
+}

@@ -28,6 +28,7 @@ import com.manhwarec.rec.Recommendation
 import com.manhwarec.rec.Recommender
 import com.manhwarec.rec.SeriesStatusFilter
 import com.manhwarec.rec.evaluate
+import com.manhwarec.rec.tuneWeights
 import com.manhwarec.resolve.IdResolver
 import kotlinx.coroutines.runBlocking
 import java.io.File
@@ -85,7 +86,7 @@ class ReviewCmd : MrCommand("review", "Confirm or pick the right series for doub
         for ((n, item) in items.withIndex()) {
             val row = svc.row(item)
             val cands = svc.candidates(item)
-            echo("[${n + 1}/${items.size}] \"${row.title}\"  (CSV line ${row.line}, ${row.folder}, ${row.chapters} ch)")
+            echo(plain("[${n + 1}/${items.size}] \"${row.title}\"  (CSV line ${row.line}, ${row.folder}, ${row.chapters} ch)"))
             echo("    ${item.reason}: ${item.detail}")
             cands.forEachIndexed { i, c ->
                 val where = c.anilistId?.let { "https://anilist.co/manga/$it" } ?: c.muSeriesId?.let { "https://mangaupdates.com/series/${it.toString(36).padStart(7, '0')}" } ?: ""
@@ -190,8 +191,8 @@ class RecommendCmd : MrCommand("recommend", "Your top recommendations, overall o
         val status = when (s.status) { "RELEASING" -> "ongoing"; "FINISHED" -> "completed"; "HIATUS" -> "on hiatus"; "CANCELLED" -> "cancelled"; else -> s.status?.lowercase() ?: "?" }
         val chapters = (s.chapters ?: r.series.stats?.muLatestChapter)?.let { " | $it ch" } ?: ""
         val genres = s.genres.take(4).joinToString("/")
-        echo("%2d. %s  [%s%s | %s]".format(n, s.displayTitle, status, chapters, genres))
-        echo("    " + r.reasons.joinToString("  |  "))
+        echo(plain("%2d. %s  [%s%s | %s]".format(n, s.displayTitle, status, chapters, genres)))
+        echo(plain("    " + r.reasons.joinToString("  |  ")))
         echo("    https://anilist.co/manga/${s.anilistId}")
         if (why) echo("    score %.3f: ".format(r.score) + r.components.entries.joinToString { "${it.key} ${"%.2f".format(it.value)}" })
     }
@@ -208,15 +209,34 @@ class GenresCmd : MrCommand("genres", "Main genres, ordered by how much of your 
 
 class EvalCmd : MrCommand("eval", "Holdout test: hide some series you liked and check they'd be recommended.") {
     private val folds by option("--folds").int().default(10)
+    private val tune by option("--tune", help = "Search for better weights on separate folds, then report").flag()
+    private val save by option("--save", help = "With --tune: save the best weights to data/local/rec-config.json").flag()
 
     override suspend fun AppContext.body() {
         val catalog = catalog()
         if (catalog.series.isEmpty()) { echo("No catalogue yet. Run: mr fetch"); throw ProgramResult(1) }
-        val cfg = config()
-        val rec = Recommender(catalog.series.values, cfg)
+        var cfg = config()
         val library = userDb.libraryItems(catalog)
-        val eligible = catalog.series.values.filter(rec::isEligible).map { it.anilistId }.toSet()
+        val probe = Recommender(catalog.series.values, cfg)
+        val eligible = catalog.series.values.filter(probe::isEligible).map { it.anilistId }.toSet()
         val popularity = catalog.series.mapValues { it.value.record.popularity ?: 0 }
+        if (tune) {
+            echo("Tuning weights on $folds separate folds...")
+            val results = tuneWeights(probe, library, eligible, cfg, folds)
+            val best = results.first()
+            val current = tuneWeights(probe, library, eligible, cfg, folds, grid = listOf(cfg.weights)).first()
+            echo("  current weights: top20 %.1f%%, top50 %.1f%%".format(current.hitRate20 * 100, current.hitRate50 * 100))
+            echo("  best weights:    top20 %.1f%%, top50 %.1f%%  -> %s".format(best.hitRate20 * 100, best.hitRate50 * 100,
+                best.weights.asMap().entries.joinToString { "${it.key} %.2f".format(it.value) }))
+            cfg = cfg.copy(weights = best.weights)
+            if (save) {
+                java.io.File(dataDir, "rec-config.json").writeText(
+                    kotlinx.serialization.json.Json { prettyPrint = true; encodeDefaults = true }.encodeToString(com.manhwarec.rec.RecConfig.serializer(), cfg))
+                echo("  saved to data/local/rec-config.json")
+            }
+            echo("\nChecking the chosen weights on fresh folds:")
+        }
+        val rec = Recommender(catalog.series.values, cfg)
         echo("Running $folds folds...")
         val r = evaluate(rec, library, eligible, popularity, cfg, folds)
         echo("")
@@ -243,6 +263,11 @@ class LibraryCmd : MrCommand("library", "Summary of your library.") {
         }
     }
 }
+
+/** Windows consoles often can't show typographic punctuation; use plain ASCII equivalents. */
+fun plain(s: String): String = s
+    .replace('\u2019', '\'').replace('\u2018', '\'').replace('\u201C', '"').replace('\u201D', '"')
+    .replace('\u2013', '-').replace('\u2014', '-').replace("\u2026", "...").replace('\u00A0', ' ').replace("\u2192", "->")
 
 fun sha256(text: String): String =
     MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
