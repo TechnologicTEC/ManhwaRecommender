@@ -14,7 +14,14 @@ import androidx.room.RoomDatabaseConstructor
 import androidx.room.Transaction
 
 /**
- * Public series data. Rebuilt wholesale by `fetch` (later: the nightly job) and read-only on the phone.
+ * Version of the catalogue file format. A phone or CLI only installs a downloaded catalogue with
+ * the same version. The file is rebuilt wholesale, so an older local copy is simply dropped.
+ * 1: Phase 1. 2: adds stats_delta and stats_trend.
+ */
+const val CATALOG_SCHEMA_VERSION = 2
+
+/**
+ * Public series data. Rebuilt wholesale by the nightly job (or `fetch`) and read-only on the phone.
  * Genres, tags and AniList community recommendations live inside [CatalogSeriesEntity.recordJson].
  */
 @Entity(tableName = "series", indices = [Index("country")])
@@ -75,6 +82,41 @@ data class StatsLatestEntity(
     val asOf: Long,
 )
 
+/**
+ * How a series' numbers moved, from our own daily history (empty until enough days exist).
+ * Changes are scaled to exactly 7 / 30 days; percentages are null when the start value was 0.
+ */
+@Entity(tableName = "stats_delta")
+data class StatsDeltaEntity(
+    @PrimaryKey val anilistId: Int,
+    /** AniList members gained over 7 days. */
+    val pop7d: Double? = null,
+    val pop7dPct: Double? = null,
+    val pop30d: Double? = null,
+    val pop30dPct: Double? = null,
+    /** MangaDex follows gained. */
+    val follows7d: Double? = null,
+    val follows7dPct: Double? = null,
+    val follows30d: Double? = null,
+    val follows30dPct: Double? = null,
+    /** Places climbed on MangaUpdates' monthly chart (positive = up), from MangaUpdates itself. */
+    val muRankMonthChange: Int? = null,
+    /** Days of history this series has in the last 90. */
+    val historyDays: Int = 0,
+)
+
+/** Last 90 daily values of one number, for the detail-screen chart. */
+@Entity(tableName = "stats_trend", primaryKeys = ["anilistId", "metric"])
+data class StatsTrendEntity(
+    val anilistId: Int,
+    /** "popularity" (AniList members), "follows" (MangaDex) or "mu_rank_month" (lower is better). */
+    val metric: String,
+    /** ISO date of the first value. */
+    val startDate: String,
+    /** JSON array, one value per day from [startDate] to the build day; null = no reading that day. */
+    val pointsJson: String,
+)
+
 @Entity(tableName = "catalog_meta")
 data class CatalogMetaEntity(@PrimaryKey val key: String, val value: String)
 
@@ -86,6 +128,9 @@ abstract class CatalogDao {
     @Query("SELECT * FROM md_link") abstract suspend fun mdLinks(): List<MdLinkEntity>
     @Query("SELECT * FROM stats_latest") abstract suspend fun stats(): List<StatsLatestEntity>
     @Query("SELECT * FROM catalog_meta") abstract suspend fun meta(): List<CatalogMetaEntity>
+    @Query("SELECT * FROM stats_delta") abstract suspend fun deltas(): List<StatsDeltaEntity>
+    @Query("SELECT * FROM stats_trend WHERE anilistId = :anilistId") abstract suspend fun trends(anilistId: Int): List<StatsTrendEntity>
+    @Query("SELECT COUNT(*) FROM stats_trend") abstract suspend fun trendCount(): Int
     @Query("SELECT COUNT(*) FROM series") abstract suspend fun seriesCount(): Int
 
     @Query("DELETE FROM series") protected abstract suspend fun clearSeries()
@@ -94,6 +139,8 @@ abstract class CatalogDao {
     @Query("DELETE FROM md_link") protected abstract suspend fun clearMdLinks()
     @Query("DELETE FROM stats_latest") protected abstract suspend fun clearStats()
     @Query("DELETE FROM catalog_meta") protected abstract suspend fun clearMeta()
+    @Query("DELETE FROM stats_delta") protected abstract suspend fun clearDeltas()
+    @Query("DELETE FROM stats_trend") protected abstract suspend fun clearTrends()
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) protected abstract suspend fun insertSeries(rows: List<CatalogSeriesEntity>)
     @Insert(onConflict = OnConflictStrategy.IGNORE) protected abstract suspend fun insertTitles(rows: List<CatalogTitleEntity>)
@@ -101,6 +148,8 @@ abstract class CatalogDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) protected abstract suspend fun insertMdLinks(rows: List<MdLinkEntity>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) protected abstract suspend fun insertStats(rows: List<StatsLatestEntity>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) protected abstract suspend fun insertMeta(rows: List<CatalogMetaEntity>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) protected abstract suspend fun insertDeltas(rows: List<StatsDeltaEntity>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) protected abstract suspend fun insertTrends(rows: List<StatsTrendEntity>)
 
     /** Replaces the whole catalogue in one transaction, so a reader never sees half a refresh. */
     @Transaction
@@ -111,19 +160,21 @@ abstract class CatalogDao {
         mdLinks: List<MdLinkEntity>,
         stats: List<StatsLatestEntity>,
         meta: List<CatalogMetaEntity>,
+        deltas: List<StatsDeltaEntity> = emptyList(),
+        trends: List<StatsTrendEntity> = emptyList(),
     ) {
-        clearSeries(); clearTitles(); clearXrefs(); clearMdLinks(); clearStats(); clearMeta()
+        clearSeries(); clearTitles(); clearXrefs(); clearMdLinks(); clearStats(); clearMeta(); clearDeltas(); clearTrends()
         insertSeries(series); insertTitles(titles); insertXrefs(xrefs); insertMdLinks(mdLinks)
-        insertStats(stats); insertMeta(meta)
+        insertStats(stats); insertMeta(meta); insertDeltas(deltas); insertTrends(trends)
     }
 }
 
 @Database(
     entities = [
         CatalogSeriesEntity::class, CatalogTitleEntity::class, SeriesXrefEntity::class, MdLinkEntity::class,
-        StatsLatestEntity::class, CatalogMetaEntity::class,
+        StatsLatestEntity::class, CatalogMetaEntity::class, StatsDeltaEntity::class, StatsTrendEntity::class,
     ],
-    version = 1,
+    version = CATALOG_SCHEMA_VERSION,
 )
 @ConstructedBy(CatalogDatabaseConstructor::class)
 abstract class CatalogDatabase : RoomDatabase() {

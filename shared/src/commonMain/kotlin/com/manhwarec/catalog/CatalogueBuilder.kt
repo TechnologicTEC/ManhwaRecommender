@@ -1,13 +1,19 @@
 package com.manhwarec.catalog
 
 import com.manhwarec.currentTimeMillis
+import com.manhwarec.db.CATALOG_SCHEMA_VERSION
 import com.manhwarec.db.CatalogDatabase
 import com.manhwarec.db.CatalogMetaEntity
 import com.manhwarec.db.CatalogSeriesEntity
 import com.manhwarec.db.CatalogTitleEntity
+import com.manhwarec.db.HistoryDatabase
 import com.manhwarec.db.MdLinkEntity
 import com.manhwarec.db.SeriesXrefEntity
+import com.manhwarec.db.SourceRunEntity
 import com.manhwarec.db.StatsLatestEntity
+import com.manhwarec.history.Day
+import com.manhwarec.history.Derived
+import com.manhwarec.history.Snapshots
 import com.manhwarec.matching.normalizeTitle
 import com.manhwarec.model.SeriesRecord
 import com.manhwarec.sources.AniListApi
@@ -27,8 +33,12 @@ data class BuildOptions(
     val libraryAnilistIds: Set<Int> = emptySet(),
     /** MangaUpdates IDs known from your own links (authoritative for those series). */
     val knownMuIds: Map<Int, Long> = emptyMap(),
-    /** MangaUpdates is one request per series, so only the most popular N (plus library) are refreshed. */
+    /** Without a schedule: MangaUpdates is refreshed for the most popular N (plus library) only. */
     val muTopN: Int = 600,
+    /** The nightly job's tiered MangaUpdates schedule (daily / weekly rotation). Null: use [muTopN]. */
+    val muSchedule: MuScheduleOptions? = null,
+    /** Build day (days since 1970-01-01, UTC). Null: today. */
+    val today: Int? = null,
 )
 
 data class BuildReport(
@@ -38,11 +48,24 @@ data class BuildReport(
     val withMangaDex: Int,
     val sourceHealth: Map<String, Boolean>,
     val errors: Map<String, String>,
+    val runs: List<SourceRunEntity> = emptyList(),
+    val muPlan: MuPlan? = null,
+    /** Series whose MangaUpdates / MangaDex numbers were carried forward from an earlier day. */
+    val carriedMu: Int = 0,
+    val carriedMd: Int = 0,
+    val deltaCount: Int = 0,
+    val trendCount: Int = 0,
+    /** Days in history, including today (0 without history). */
+    val historyDays: Int = 0,
 )
 
 /**
  * Builds the catalogue: AniList is required (failure aborts); every other source is optional and
  * its failure is recorded instead of breaking the build.
+ *
+ * With a [history] database (the nightly job), today's numbers are added as a dated snapshot, a
+ * source that failed keeps its last good numbers, and 7/30-day changes plus 90-day trends are
+ * computed into the catalogue.
  */
 class CatalogueBuilder(
     private val anilist: AniListApi,
@@ -50,11 +73,16 @@ class CatalogueBuilder(
     private val statsSources: List<StatsSource>,
     private val db: CatalogDatabase,
     private val log: (String) -> Unit = {},
+    private val history: HistoryDatabase? = null,
 ) {
     suspend fun build(opts: BuildOptions = BuildOptions()): BuildReport {
+        val today = opts.today ?: Day.today()
+        val date = Day.iso(today)
         val health = linkedMapOf<String, Boolean>()
         val errors = linkedMapOf<String, String>()
+        val runs = mutableListOf<SourceRunEntity>()
 
+        var started = currentTimeMillis()
         log("AniList: most popular Korean series...")
         val records = LinkedHashMap<Int, SeriesRecord>()
         anilist.krByPopularity(opts.popularEntries) { log("  $it") }.forEach { records[it.anilistId] = it }
@@ -66,15 +94,19 @@ class CatalogueBuilder(
             anilist.byIds(missingLibrary).forEach { records[it.anilistId] = it }
         }
         health["anilist"] = true
+        runs += SourceRunEntity(date, "anilist", true, records.size, null, seconds(started))
 
         var mdLinks: List<MdXref> = emptyList()
         if (mangadex != null) {
+            started = currentTimeMillis()
             try {
                 log("MangaDex: Korean entries and their cross-site links...")
                 mdLinks = mangadex.crawlKorean { n, _ -> if (n % 2000 == 0) log("  $n entries") }
                 health["mangadex-links"] = true
+                runs += SourceRunEntity(date, "mangadex-links", true, mdLinks.size, null, seconds(started))
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 health["mangadex-links"] = false; errors["mangadex-links"] = e.message ?: e.toString()
+                runs += SourceRunEntity(date, "mangadex-links", false, 0, errors["mangadex-links"], seconds(started))
                 log("  MangaDex links failed: ${e.message}")
             }
         }
@@ -86,26 +118,70 @@ class CatalogueBuilder(
             id to SeriesXrefEntity(id, r.idMal ?: md.malByAl[id]?.singleOrNull(), mu, md.uuidByAl[id])
         }
         val allTargets = xrefs.values.map { StatsTarget(it.anilistId, it.muSeriesId, it.mangadexUuid) }
-        val muTargetIds = records.values.asSequence()
-            .filter { it.country == "KR" }
-            .sortedByDescending { it.popularity ?: 0 }
-            .take(opts.muTopN).map { it.anilistId }.toSet() + opts.libraryAnilistIds
 
-        val stats = mutableMapOf<Int, SourceStats>()
+        val hist = history?.history()
+        val previous = hist?.latestBefore(date)?.associateBy { it.anilistId }.orEmpty()
+
+        var muPlan: MuPlan? = null
+        val muTargetIds: Set<Int> = if (opts.muSchedule != null) {
+            val candidates = records.values.filter { (it.country == "KR" || it.anilistId in opts.libraryAnilistIds) && xrefs[it.anilistId]?.muSeriesId != null }
+                .map { r ->
+                    MuCandidate(r.anilistId, r.popularity ?: 0, r.status,
+                        r.startYear?.let { y -> r.startMonth?.let { m -> Day.of(y, m, r.startDay ?: 1) } },
+                        previous[r.anilistId]?.muObserved?.let(Day::parse))
+                }
+            MuSchedule.plan(candidates, today, opts.muSchedule).also { p ->
+                muPlan = p
+                log("MangaUpdates schedule: ${p.daily.size} daily (ongoing/new/popular), ${p.firstTime.size} first time, " +
+                    "${p.rotation.size} weekly rotation, ${p.overdue.size} overdue" + if (p.dropped > 0) ", ${p.dropped} left for later" else "")
+            }.all.toSet()
+        } else {
+            records.values.asSequence()
+                .filter { it.country == "KR" }
+                .sortedByDescending { it.popularity ?: 0 }
+                .take(opts.muTopN).map { it.anilistId }.toSet() + opts.libraryAnilistIds
+        }
+
+        val perSource = mutableMapOf<String, Map<Int, SourceStats>>()
         for (src in statsSources) {
             val targets = if (src.id == "mangaupdates") allTargets.filter { it.anilistId in muTargetIds } else allTargets
+            started = currentTimeMillis()
             try {
                 log("${src.id}: stats for ${targets.size} series...")
                 var lastShown = 0
                 val got = src.fetchStats(targets) { done, total ->
-                    if (done - lastShown >= 50 || done == total) { log("  $done / $total"); lastShown = done }
+                    if (done - lastShown >= 250 || done == total) { log("  $done / $total"); lastShown = done }
                 }
-                got.forEach { (id, s) -> stats[id] = stats[id]?.merge(s) ?: s }
+                perSource[src.id] = got
                 health[src.id] = true
+                runs += SourceRunEntity(date, src.id, true, got.size, null, seconds(started))
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 health[src.id] = false; errors[src.id] = e.message ?: e.toString()
+                runs += SourceRunEntity(date, src.id, false, 0, errors[src.id], seconds(started))
                 log("  ${src.id} failed: ${e.message} (continuing without it)")
             }
+        }
+        val freshMu = perSource["mangaupdates"].orEmpty()
+        val freshMd = perSource["mangadex"].orEmpty()
+        val otherStats = perSource.filterKeys { it != "mangaupdates" && it != "mangadex" }.values
+
+        // Today's numbers for every series, with failed or skipped sources carried forward.
+        val snapshot = Snapshots.build(today, records.values, freshMu, freshMd, previous)
+        val carriedMu = snapshot.count { it.muObserved != null && it.muObserved != date }
+        val carriedMd = snapshot.count { it.mdObserved != null && it.mdObserved != date }
+
+        var derived = Derived.Result(emptyList(), emptyList())
+        var historyDays = 0
+        var keptAliases: Map<Int, List<String>> = emptyMap()
+        if (hist != null) {
+            val freshAliases = freshMu.mapValues { it.value.altTitles }
+            hist.writeDay(date, snapshot, runs, freshAliases)
+            keptAliases = hist.aliases().groupBy({ it.anilistId }, { it.title })
+            val points = hist.points(Day.iso(Derived.windowStart(today)), date)
+            derived = Derived.compute(points, today, snapshot)
+            historyDays = hist.dates().size
+            log("History: $historyDays day(s); ${derived.deltas.size} series with changes, ${derived.trends.size} trend rows; " +
+                "carried forward MangaUpdates $carriedMu, MangaDex $carriedMd")
         }
 
         val now = currentTimeMillis()
@@ -117,36 +193,50 @@ class CatalogueBuilder(
             val t = r.titles
             val anilistTitles = listOfNotNull(t.english?.let { it to "anilist_english" }, t.romaji?.let { it to "anilist_romaji" },
                 t.native?.let { it to "anilist_native" }) + t.synonyms.map { it to "anilist_synonym" }
-            val muTitles = stats[r.anilistId]?.altTitles.orEmpty().map { it to "mu_associated" }
-            (anilistTitles + muTitles).filter { it.first.isNotBlank() }
+            val mu = freshMu[r.anilistId]?.altTitles ?: keptAliases[r.anilistId].orEmpty()
+            val other = otherStats.flatMap { it[r.anilistId]?.altTitles.orEmpty() }
+            (anilistTitles + (mu + other).map { it to "mu_associated" }).filter { it.first.isNotBlank() }
                 .map { (title, src) -> CatalogTitleEntity(r.anilistId, title, normalizeTitle(title), src) }
         }
-        val statRows = records.values.map { r ->
-            val s = stats[r.anilistId] ?: SourceStats()
+        val statRows = snapshot.map { s ->
+            val extra = otherStats.mapNotNull { it[s.anilistId] }.fold(SourceStats()) { a, b -> a.merge(b) }
             StatsLatestEntity(
-                r.anilistId, r.meanScore, r.popularity, r.favourites, r.trending,
-                s.muBayesian, s.muVotes, s.muRankWeek, s.muRankMonth, s.muRankYear,
-                s.muOldRankWeek, s.muOldRankMonth, s.muOldRankYear, s.muListReading, s.muLatestChapter,
-                s.mdFollows, s.mdBayesian, now,
+                s.anilistId, s.alMeanScore, s.alPopularity, s.alFavourites, s.alTrending,
+                s.muBayesian ?: extra.muBayesian, s.muVotes ?: extra.muVotes, s.muRankWeek ?: extra.muRankWeek,
+                s.muRankMonth ?: extra.muRankMonth, s.muRankYear ?: extra.muRankYear,
+                s.muOldRankWeek ?: extra.muOldRankWeek, s.muOldRankMonth ?: extra.muOldRankMonth, s.muOldRankYear ?: extra.muOldRankYear,
+                s.muListReading ?: extra.muListReading, s.muLatestChapter ?: extra.muLatestChapter,
+                s.mdFollows ?: extra.mdFollows, s.mdBayesian ?: extra.mdBayesian, now,
             )
         }
         val meta = listOf(
             CatalogMetaEntity("built_at", now.toString()),
-            CatalogMetaEntity("schema_version", "1"),
+            CatalogMetaEntity("schema_version", CATALOG_SCHEMA_VERSION.toString()),
+            CatalogMetaEntity("snapshot_date", date),
+            CatalogMetaEntity("history_days", historyDays.toString()),
             CatalogMetaEntity("source_health", buildJsonObject { health.forEach { (k, v) -> put(k, JsonPrimitive(v)) } }.toString()),
         )
         db.catalog().replaceAll(
             seriesRows, titleRows, xrefs.values.toList(),
             mdLinks.map { MdLinkEntity(it.uuid, it.anilistId, it.malId, it.muSeriesId, it.title) },
-            statRows, meta,
+            statRows, meta, derived.deltas, derived.trends,
         )
         return BuildReport(
             seriesCount = records.size,
             koreanCount = records.values.count { it.country == "KR" },
-            withMangaUpdates = stats.values.count { it.muBayesian != null || it.muRankYear != null },
-            withMangaDex = stats.values.count { it.mdFollows != null },
+            withMangaUpdates = statRows.count { it.muBayesian != null || it.muRankYear != null },
+            withMangaDex = statRows.count { it.mdFollows != null },
             sourceHealth = health,
             errors = errors,
+            runs = runs,
+            muPlan = muPlan,
+            carriedMu = carriedMu,
+            carriedMd = carriedMd,
+            deltaCount = derived.deltas.size,
+            trendCount = derived.trends.size,
+            historyDays = historyDays,
         )
     }
+
+    private fun seconds(startedMs: Long) = ((currentTimeMillis() - startedMs) / 1000).toInt()
 }

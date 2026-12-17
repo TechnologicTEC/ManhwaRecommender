@@ -2,6 +2,7 @@ package com.manhwarec.catalog
 
 import com.manhwarec.db.CatalogDatabase
 import com.manhwarec.db.MdLinkEntity
+import com.manhwarec.db.StatsDeltaEntity
 import com.manhwarec.db.StatsLatestEntity
 import com.manhwarec.model.SeriesRecord
 import com.manhwarec.sources.SourceStats
@@ -9,8 +10,13 @@ import kotlinx.serialization.json.Json
 
 val catalogJson = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
-/** A catalogue series with its latest numbers from every source. */
-data class CatalogSeries(val record: SeriesRecord, val stats: SourceStats?, val muSeriesId: Long?) {
+/** A catalogue series with its latest numbers from every source, and how they moved (if history exists). */
+data class CatalogSeries(
+    val record: SeriesRecord,
+    val stats: SourceStats?,
+    val muSeriesId: Long?,
+    val delta: StatsDeltaEntity? = null,
+) {
     val anilistId: Int get() = record.anilistId
 }
 
@@ -38,9 +44,10 @@ suspend fun CatalogDatabase.load(): LoadedCatalog {
     val dao = catalog()
     val stats = dao.stats().associateBy { it.anilistId }
     val xrefs = dao.xrefs().associateBy { it.anilistId }
+    val deltas = dao.deltas().associateBy { it.anilistId }
     val series = dao.series().associate { e ->
         val rec = catalogJson.decodeFromString(SeriesRecord.serializer(), e.recordJson)
-        e.anilistId to CatalogSeries(rec, stats[e.anilistId]?.toSourceStats(), xrefs[e.anilistId]?.muSeriesId)
+        e.anilistId to CatalogSeries(rec, stats[e.anilistId]?.toSourceStats(), xrefs[e.anilistId]?.muSeriesId, deltas[e.anilistId])
     }
     val titles = dao.titles().groupBy({ it.anilistId }, { it.title })
     return LoadedCatalog(series, titles, MdIndex(dao.mdLinks()), dao.meta().associate { it.key to it.value })

@@ -93,7 +93,7 @@ class AniListClient(
         val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
 
         const val MEDIA_FIELDS = "id idMal title { romaji english native } synonyms countryOfOrigin format status " +
-            "chapters startDate { year } isAdult coverImage { large } description(asHtml: false) genres " +
+            "chapters startDate { year month day } isAdult coverImage { large } description(asHtml: false) genres " +
             "tags { name rank isMediaSpoiler isGeneralSpoiler } meanScore popularity favourites trending " +
             "recommendations(perPage: 10, sort: RATING_DESC) { nodes { rating mediaRecommendation { id } } }"
 
@@ -110,7 +110,7 @@ private val htmlTag = Regex("<[^>]+>")
 @Serializable internal data class AlPage(val pageInfo: AlPageInfo? = null, val media: List<AlMedia> = emptyList())
 @Serializable internal data class AlPageInfo(val hasNextPage: Boolean = false)
 @Serializable internal data class AlTitle(val romaji: String? = null, val english: String? = null, val native: String? = null)
-@Serializable internal data class AlDate(val year: Int? = null)
+@Serializable internal data class AlDate(val year: Int? = null, val month: Int? = null, val day: Int? = null)
 @Serializable internal data class AlCover(val large: String? = null)
 @Serializable internal data class AlTag(
     val name: String,
@@ -151,6 +151,8 @@ private val htmlTag = Regex("<[^>]+>")
         status = status,
         chapters = chapters,
         startYear = startDate?.year,
+        startMonth = startDate?.month,
+        startDay = startDate?.day,
         isAdult = isAdult ?: false,
         coverUrl = coverImage?.large,
         description = description?.replace("<br>", "\n")?.replace(htmlTag, "")?.trim(),

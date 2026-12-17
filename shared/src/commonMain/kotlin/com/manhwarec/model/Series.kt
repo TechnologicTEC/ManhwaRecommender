@@ -31,6 +31,8 @@ data class SeriesRecord(
     val status: String? = null,
     val chapters: Int? = null,
     val startYear: Int? = null,
+    val startMonth: Int? = null,
+    val startDay: Int? = null,
     val isAdult: Boolean = false,
     val coverUrl: String? = null,
     val description: String? = null,

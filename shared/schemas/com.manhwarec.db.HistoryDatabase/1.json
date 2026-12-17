@@ -1,0 +1,212 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "00e1705619718670dd58dac439ba455f",
+    "entities": [
+      {
+        "tableName": "snapshot",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`date` TEXT NOT NULL, `anilistId` INTEGER NOT NULL, `alMeanScore` INTEGER, `alPopularity` INTEGER, `alFavourites` INTEGER, `alTrending` INTEGER, `muBayesian` REAL, `muVotes` INTEGER, `muRankWeek` INTEGER, `muRankMonth` INTEGER, `muRankYear` INTEGER, `muOldRankWeek` INTEGER, `muOldRankMonth` INTEGER, `muOldRankYear` INTEGER, `muListReading` INTEGER, `muLatestChapter` INTEGER, `mdFollows` INTEGER, `mdBayesian` REAL, `muObserved` TEXT, `mdObserved` TEXT, PRIMARY KEY(`date`, `anilistId`))",
+        "fields": [
+          {
+            "fieldPath": "date",
+            "columnName": "date",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "anilistId",
+            "columnName": "anilistId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "alMeanScore",
+            "columnName": "alMeanScore",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "alPopularity",
+            "columnName": "alPopularity",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "alFavourites",
+            "columnName": "alFavourites",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "alTrending",
+            "columnName": "alTrending",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "muBayesian",
+            "columnName": "muBayesian",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "muVotes",
+            "columnName": "muVotes",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "muRankWeek",
+            "columnName": "muRankWeek",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "muRankMonth",
+            "columnName": "muRankMonth",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "muRankYear",
+            "columnName": "muRankYear",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "muOldRankWeek",
+            "columnName": "muOldRankWeek",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "muOldRankMonth",
+            "columnName": "muOldRankMonth",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "muOldRankYear",
+            "columnName": "muOldRankYear",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "muListReading",
+            "columnName": "muListReading",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "muLatestChapter",
+            "columnName": "muLatestChapter",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "mdFollows",
+            "columnName": "mdFollows",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "mdBayesian",
+            "columnName": "mdBayesian",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "muObserved",
+            "columnName": "muObserved",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "mdObserved",
+            "columnName": "mdObserved",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "date",
+            "anilistId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_snapshot_anilistId",
+            "unique": false,
+            "columnNames": [
+              "anilistId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_snapshot_anilistId` ON `${TABLE_NAME}` (`anilistId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "source_run",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`date` TEXT NOT NULL, `source` TEXT NOT NULL, `ok` INTEGER NOT NULL, `items` INTEGER NOT NULL, `errors` TEXT, `durationS` INTEGER NOT NULL, PRIMARY KEY(`date`, `source`))",
+        "fields": [
+          {
+            "fieldPath": "date",
+            "columnName": "date",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ok",
+            "columnName": "ok",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "items",
+            "columnName": "items",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "errors",
+            "columnName": "errors",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "durationS",
+            "columnName": "durationS",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "date",
+            "source"
+          ]
+        }
+      },
+      {
+        "tableName": "mu_alias",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`anilistId` INTEGER NOT NULL, `title` TEXT NOT NULL, PRIMARY KEY(`anilistId`, `title`))",
+        "fields": [
+          {
+            "fieldPath": "anilistId",
+            "columnName": "anilistId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "anilistId",
+            "title"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '00e1705619718670dd58dac439ba455f')"
+    ]
+  }
+}
