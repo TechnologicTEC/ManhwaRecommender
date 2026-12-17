@@ -7,11 +7,13 @@ plugins {
 }
 
 // Release signing. The key and its password never live in the repository: they come from
-// keystore.properties next to settings.gradle.kts (git-ignored) or from environment variables.
+// %USERPROFILE%\.manhwarec\keystore.properties (made by scripts/make-signing-key.ps1), else a
+// git-ignored keystore.properties next to settings.gradle.kts, else environment variables.
 // Without them, assembleRelease still builds, but the APK is unsigned and can't be installed.
 val signingProps = Properties().apply {
-    val f = rootProject.file("keystore.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
+    val f = listOf(File(System.getProperty("user.home"), ".manhwarec/keystore.properties"), rootProject.file("keystore.properties"))
+        .firstOrNull { it.exists() }
+    f?.inputStream()?.use { load(it) }
 }
 fun signingValue(key: String, env: String): String? =
     signingProps.getProperty(key)?.takeIf { it.isNotBlank() } ?: providers.environmentVariable(env).orNull
