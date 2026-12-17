@@ -1,0 +1,19 @@
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    application
+}
+
+kotlin { jvmToolchain(21) }
+
+dependencies {
+    implementation(project(":shared"))
+    implementation(libs.clikt)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.ktor.client.core)
+    implementation(libs.ktor.client.okhttp)
+}
+
+application {
+    applicationName = "mr"
+    mainClass.set("com.manhwarec.cli.MainKt")
+}

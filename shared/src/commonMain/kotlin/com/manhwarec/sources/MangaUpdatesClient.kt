@@ -1,0 +1,107 @@
+package com.manhwarec.sources
+
+import com.manhwarec.net.CachedHttp
+import com.manhwarec.net.HttpStatusException
+import com.manhwarec.net.RateLimiter
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+data class MuSeries(
+    val seriesId: Long,
+    val title: String,
+    val associated: List<String>,
+    val type: String?,
+    val year: Int?,
+    val bayesian: Double?,
+    val votes: Int?,
+    val rankWeek: Int?, val rankMonth: Int?, val rankYear: Int?,
+    val oldRankWeek: Int?, val oldRankMonth: Int?, val oldRankYear: Int?,
+    val listReading: Int?,
+    val latestChapter: Int?,
+) {
+    val allTitles: List<String> get() = listOf(title) + associated
+}
+
+/** MangaUpdates public API, ~1 request per second. */
+class MangaUpdatesClient(
+    private val http: CachedHttp,
+    private val limiter: RateLimiter = RateLimiter(1_100),
+    private val ttlMs: Long = 20 * AniListClient.HOUR,
+) : StatsSource {
+    override val id = "mangaupdates"
+
+    /** Null when MangaUpdates has no series with this ID. */
+    suspend fun series(seriesId: Long): MuSeries? = try {
+        parse(http.get("https://api.mangaupdates.com/v1/series/$seriesId", limiter, ttlMs))
+    } catch (e: HttpStatusException) {
+        if (e.status == 404) null else throw e
+    }
+
+    override suspend fun fetchStats(targets: List<StatsTarget>, progress: (Int, Int) -> Unit): Map<Int, SourceStats> {
+        val out = mutableMapOf<Int, SourceStats>()
+        val withMu = targets.filter { it.muSeriesId != null }
+        var failures = 0
+        withMu.forEachIndexed { i, t ->
+            try {
+                series(t.muSeriesId!!)?.let { s -> out[t.anilistId] = s.toStats() }
+            } catch (e: Exception) {
+                failures++
+                // A handful of bad entries is fine; a source that fails everything is broken.
+                if (failures >= 10 && out.isEmpty()) throw e
+            }
+            progress(i + 1, withMu.size)
+        }
+        return out
+    }
+
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
+
+        fun parse(text: String): MuSeries {
+            val d = json.decodeFromString(MuSeriesDto.serializer(), text)
+            fun pos(v: Int?) = v?.takeIf { it > 0 }
+            return MuSeries(
+                seriesId = d.seriesId,
+                title = d.title,
+                associated = d.associated.mapNotNull { it?.title?.takeIf { t -> t.isNotBlank() } },
+                type = d.type,
+                year = d.year?.take(4)?.toIntOrNull(),
+                bayesian = d.bayesianRating,
+                votes = d.ratingVotes,
+                rankWeek = pos(d.rank?.position?.week), rankMonth = pos(d.rank?.position?.month), rankYear = pos(d.rank?.position?.year),
+                oldRankWeek = pos(d.rank?.oldPosition?.week), oldRankMonth = pos(d.rank?.oldPosition?.month),
+                oldRankYear = pos(d.rank?.oldPosition?.year),
+                listReading = d.rank?.lists?.reading,
+                latestChapter = d.latestChapter?.takeIf { it > 0 },
+            )
+        }
+    }
+}
+
+fun MuSeries.toStats() = SourceStats(
+    muBayesian = bayesian, muVotes = votes,
+    muRankWeek = rankWeek, muRankMonth = rankMonth, muRankYear = rankYear,
+    muOldRankWeek = oldRankWeek, muOldRankMonth = oldRankMonth, muOldRankYear = oldRankYear,
+    muListReading = listReading, muLatestChapter = latestChapter, altTitles = allTitles,
+)
+
+@Serializable internal data class MuAssoc(val title: String? = null)
+@Serializable internal data class MuRankPos(val week: Int? = null, val month: Int? = null, val year: Int? = null)
+@Serializable internal data class MuLists(val reading: Int? = null)
+@Serializable internal data class MuRank(
+    val position: MuRankPos? = null,
+    @SerialName("old_position") val oldPosition: MuRankPos? = null,
+    val lists: MuLists? = null,
+)
+@Serializable internal data class MuSeriesDto(
+    @SerialName("series_id") val seriesId: Long,
+    val title: String = "",
+    val associated: List<MuAssoc?> = emptyList(),
+    val type: String? = null,
+    val year: String? = null,
+    @SerialName("bayesian_rating") val bayesianRating: Double? = null,
+    @SerialName("rating_votes") val ratingVotes: Int? = null,
+    val rank: MuRank? = null,
+    @SerialName("latest_chapter") val latestChapter: Int? = null,
+)
