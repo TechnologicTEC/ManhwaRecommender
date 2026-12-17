@@ -42,6 +42,38 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
     private val features = FeatureSpace(catalog.map { it.record }, cfg)
     private val vectors: Map<Int, SparseVec> = catalog.associate { it.anilistId to features.vector(it.record) }
 
+    /**
+     * The same vectors with numbered features, sorted, for the scoring loop: comparing two of them is
+     * a walk along two arrays instead of thousands of text lookups. A feature no catalogue series has
+     * can't match a candidate, so it's left out of these (it changes neither a dot product nor a count).
+     */
+    private val featureIds: Map<String, Int> = HashMap<String, Int>().also { ids ->
+        vectors.values.forEach { v -> v.keys.forEach { f -> if (f !in ids) ids[f] = ids.size } }
+    }
+    private val packed: Map<Int, Packed> = vectors.mapValues { pack(it.value) }
+
+    private class Packed(val ids: IntArray, val values: DoubleArray)
+
+    private fun pack(v: SparseVec): Packed {
+        val known = v.entries.mapNotNull { (f, x) -> featureIds[f]?.let { it to x } }.sortedBy { it.first }
+        return Packed(IntArray(known.size) { known[it].first }, DoubleArray(known.size) { known[it].second })
+    }
+
+    /** Dot product and the number of shared features, as [FeatureSpace.dotShared]. */
+    private fun dotShared(a: Packed, b: Packed): Pair<Double, Int> {
+        var i = 0; var j = 0; var s = 0.0; var n = 0
+        val ai = a.ids; val bi = b.ids
+        while (i < ai.size && j < bi.size) {
+            val x = ai[i]; val y = bi[j]
+            when {
+                x == y -> { s += a.values[i] * b.values[j]; n++; i++; j++ }
+                x < y -> i++
+                else -> j++
+            }
+        }
+        return s to n
+    }
+
     /** AniList community recommendations, in both directions (a → b and b → a add up). */
     private val edges: Map<Int, Map<Int, Int>> = buildMap<Int, MutableMap<Int, Int>> {
         for (s in catalog) for (r in s.record.recommendations) {
@@ -83,6 +115,11 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
             for ((_, w, v) in weighted) for ((f, x) in v) merge(f, w * x, Double::plus)
         })
         val positives = weighted.filter { it.second > 0 }
+        val posVecs = positives.map { pack(it.third) }
+        val posWeights = DoubleArray(positives.size) { positives[it].second }
+        val dense = DoubleArray(featureIds.size).also { d -> profile.forEach { (f, x) -> featureIds[f]?.let { d[it] = x } } }
+        // Library series by AniList ID, in library order, for the community part.
+        val weightedIndex = HashMap<Int, Int>().also { m -> weighted.forEachIndexed { i, t -> m.putIfAbsent(t.first.record!!.anilistId, i) } }
         val libraryIds = library.mapNotNull { it.anilistId }.toSet()
 
         var unknownChapters = 0
@@ -115,21 +152,45 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
             val muGain: Double?, val trend: Double?, val popGrowth: Double?, val followsGrowth: Double?,
         )
 
+        val sims = DoubleArray(positives.size)
+        val topK = cfg.neighbourCount.coerceAtLeast(0)
+        val top = DoubleArray(topK)
         val raws = pool.map { s ->
             val v = vectors.getValue(s.anilistId)
-            val sims = positives.map { (item, w, lv) -> Triple(item, w, similarity(lv, v)) }
-            val top = sims.sortedByDescending { it.second * it.third }.take(cfg.neighbourCount)
-            val neighbours = if (top.isEmpty()) 0.0 else top.sumOf { it.second * it.third } / top.size
-            val near = sims.filter { it.third >= cfg.reasonSimilarity }.sortedByDescending { it.second * it.third }
-                .take(2).map { it.first to it.third }
-            val e = edges[s.anilistId].orEmpty()
-            val contributions = weighted.mapNotNull { (item, w, _) ->
-                val votes = e[item.record!!.anilistId] ?: return@mapNotNull null
-                item to w * ln(1.0 + votes)
+            val pv = packed.getValue(s.anilistId)
+            // Similarity to each series you liked; the neighbours part averages the best few (weight × similarity).
+            var filled = 0
+            for (j in posVecs.indices) {
+                val (dot, shared) = dotShared(posVecs[j], pv)
+                val sim = dot * shared / (shared + cfg.overlapShrink)
+                sims[j] = sim
+                val p = posWeights[j] * sim
+                if (topK == 0) continue
+                if (filled < topK) { top[filled++] = p; var k = filled - 1; while (k > 0 && top[k - 1] < top[k]) { val t = top[k]; top[k] = top[k - 1]; top[k - 1] = t; k-- } }
+                else if (p > top[topK - 1]) { top[topK - 1] = p; var k = topK - 1; while (k > 0 && top[k - 1] < top[k]) { val t = top[k]; top[k] = top[k - 1]; top[k - 1] = t; k-- } }
             }
+            var topSum = 0.0
+            for (k in 0 until filled) topSum += top[k]
+            val neighbours = if (filled == 0) 0.0 else topSum / filled
+            // The two closest (above the reason threshold), earlier library order first on ties.
+            var n1 = -1; var n2 = -1
+            for (j in posVecs.indices) {
+                if (sims[j] < cfg.reasonSimilarity) continue
+                val p = posWeights[j] * sims[j]
+                if (n1 < 0 || p > posWeights[n1] * sims[n1]) { n2 = n1; n1 = j }
+                else if (n2 < 0 || p > posWeights[n2] * sims[n2]) n2 = j
+            }
+            val near = listOfNotNull(n1.takeIf { it >= 0 }, n2.takeIf { it >= 0 }).map { positives[it].first to sims[it] }
+            val e = edges[s.anilistId].orEmpty()
+            val contributions = e.mapNotNull { (id, votes) ->
+                val i = weightedIndex[id] ?: return@mapNotNull null
+                Triple(i, weighted[i].first, weighted[i].second * ln(1.0 + votes))
+            }.sortedBy { it.first }.map { it.second to it.third }
+            var taste = 0.0
+            for (k in pv.ids.indices) taste += dense[pv.ids[k]] * pv.values[k]
             Raw(
                 s = s,
-                taste = FeatureSpace.dot(profile, v) * v.size / (v.size + cfg.overlapShrink),
+                taste = taste * v.size / (v.size + cfg.overlapShrink),
                 neighbours = neighbours,
                 near = near,
                 community = contributions.sumOf { it.second },
