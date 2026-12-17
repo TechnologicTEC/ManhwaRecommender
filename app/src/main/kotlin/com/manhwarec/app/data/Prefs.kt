@@ -24,6 +24,15 @@ class Prefs(context: Context) {
     private val _genrePick = MutableStateFlow(readGenrePick())
     val genrePick: StateFlow<GenrePick> = _genrePick
 
+    private val _libraryGrid = MutableStateFlow(sp.getBoolean("library_grid", true))
+    /** My Library as a 3-column cover grid (true) or v1's list of rows. */
+    val libraryGrid: StateFlow<Boolean> = _libraryGrid
+
+    fun setLibraryGrid(grid: Boolean) {
+        sp.edit().putBoolean("library_grid", grid).apply()
+        _libraryGrid.value = grid
+    }
+
     fun recordCheck(at: Long, message: String, ok: Boolean) {
         sp.edit().putLong("check_at", at).putString("check_message", message).putBoolean("check_ok", ok).apply()
         _lastCheck.value = LastCheck(at, message, ok)
