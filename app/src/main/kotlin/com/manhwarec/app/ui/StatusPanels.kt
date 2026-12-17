@@ -5,17 +5,15 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -26,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.work.WorkInfo
+import com.manhwarec.app.R
 import com.manhwarec.app.data.CatalogInfo
 import com.manhwarec.app.data.CatalogScheduler
 import com.manhwarec.app.graph
@@ -44,11 +43,11 @@ fun StatusPanel(
     note: String? = null,
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onBackground)
         Spacer(Modifier.height(8.dp))
-        Text(text, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (waiting) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 20.dp))
-        if (action != null) Button(onClick = onAction, modifier = Modifier.padding(top = 16.dp)) { Text(action) }
+        if (action != null) PrimaryButton(action, onAction, modifier = Modifier.padding(top = 16.dp))
         if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
     }
@@ -144,13 +143,13 @@ fun CatalogueNotice(info: CatalogInfo?) {
                 "are from an earlier day. Nothing to do: the next update tries again." to false
         else -> return
     }
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+    AppCard(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh, padding = PaddingValues(start = 16.dp, end = 8.dp, top = 12.dp, bottom = if (action) 4.dp else 12.dp),
+        spacing = 0.dp,
     ) {
-        Column(Modifier.padding(12.dp)) {
-            Text(text, style = MaterialTheme.typography.bodySmall)
-            if (action) TextButton(onClick = { CatalogScheduler.refreshNow(context) }) { Text("Refresh data now") }
-        }
+        Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
+        if (action) AppTextButton("Refresh data now", onClick = { CatalogScheduler.refreshNow(context) }, icon = R.drawable.ic_refresh,
+            modifier = Modifier.offset(x = (-12).dp))
     }
 }
