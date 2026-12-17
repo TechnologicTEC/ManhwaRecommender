@@ -3,6 +3,7 @@ package com.manhwarec.library
 import com.manhwarec.db.DatabaseFactory
 import com.manhwarec.db.LibraryEntryEntity
 import com.manhwarec.db.LibraryTombstoneEntity
+import com.manhwarec.db.SeriesIdsEntity
 import com.manhwarec.model.LibraryStatus
 import com.manhwarec.model.SeriesRecord
 import com.manhwarec.model.SeriesTitles
@@ -61,6 +62,37 @@ class LibraryBackupTest {
         assertEquals(50, two.chaptersRead)
         assertEquals(null, two.rating)
         assertEquals(null, target.library().get("al:3"))
+    }
+
+    /** On this phone, MangaUpdates-only "mu:555" has since moved to its AniList entry "al:7" (see MuUpgrader). */
+    private suspend fun movedToAniList() {
+        target.library().upsertIds(SeriesIdsEntity("al:7", 7, null, 555L, null, null, "via_mangadex", 0.95))
+        source.library().upsert(LibraryEntryEntity("mu:555", null, 555L, "COMPLETED", 30, 9, "user", "user", 1, 2))
+    }
+
+    @Test fun anOldBackupDoesNotBringBackASeriesRemovedAfterItMovedToAniList() = runTest {
+        movedToAniList()
+        target.library().addTombstone(LibraryTombstoneEntity("al:7", 5))
+
+        val svc = LibraryBackupService(target)
+        val r = svc.restore(svc.parse(LibraryBackupService(source).export()))
+        assertEquals(1, r.skippedRemoved)
+        assertEquals(emptyList(), target.library().all())
+        assertEquals(emptySet(), MuUpgrader(target).pendingMuIds())
+    }
+
+    @Test fun anOldBackupOfASeriesThatMovedToAniListIsMergedIntoIt() = runTest {
+        movedToAniList()
+        target.library().upsert(LibraryEntryEntity("al:7", 7, 555L, "READING", 10, null, "user", "user", 3, 4))
+
+        val svc = LibraryBackupService(target)
+        val r = svc.restore(svc.parse(LibraryBackupService(source).export()))
+        assertEquals(RestoreReport(added = 0, raised = 1, unchanged = 0, skippedRemoved = 0, invalid = 0), r)
+        val e = target.library().all().single()
+        assertEquals("al:7", e.seriesKey)
+        assertEquals("READING", e.status)
+        assertEquals(30, e.chaptersRead)
+        assertEquals(null, e.rating)
     }
 
     @Test fun rejectsOtherFiles() {

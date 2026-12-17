@@ -10,6 +10,7 @@ import com.manhwarec.db.SeriesTitleEntity
 import com.manhwarec.db.UserDatabase
 import com.manhwarec.matching.normalizeTitle
 import com.manhwarec.model.LibraryStatus
+import com.manhwarec.model.SeriesKey
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -93,34 +94,47 @@ class LibraryBackupService(private val db: UserDatabase, private val now: () -> 
      * exactly as backed up (status, rating, chapters); one you already have only gets its chapters
      * raised, never lowered, and its status and rating are never changed; one you removed on this
      * device stays removed.
+     *
+     * A series the backup holds as MangaUpdates-only ("mu:<id>") that has since moved to its AniList entry
+     * on this device (see [MuUpgrader]) is treated as that AniList entry, as a re-import does.
      */
     suspend fun restore(backup: LibraryBackup): RestoreReport {
         val lib = db.library()
         val t = now()
         val tombstoned = lib.tombstones().map { it.seriesKey }.toSet()
+        val upgraded = lib.allIds().filter { it.anilistId != null && it.muSeriesId != null }
+            .associate { SeriesKey.mangaUpdates(it.muSeriesId!!) to it.seriesKey }
+        val muHere = lib.all().map { it.seriesKey }.filter { SeriesKey.mangaUpdatesIdOf(it) != null }.toSet()
+        /** The key this device keeps the series under. */
+        fun keyHere(key: String): String =
+            if (key in muHere || key in tombstoned) key else upgraded[key] ?: key
         var added = 0; var raised = 0; var unchanged = 0; var skipped = 0; var invalid = 0
         val kept = mutableSetOf<String>()
 
         for (e in backup.entries) {
             val status = LibraryStatus.entries.firstOrNull { it.name == e.status }
             if (status == null || e.seriesKey.isBlank()) { invalid++; continue }
-            val existing = lib.get(e.seriesKey)
+            val key = keyHere(e.seriesKey)
+            val anilistId = SeriesKey.anilistIdOf(key) ?: e.anilistId
+            val existing = lib.get(key)
             if (existing == null) {
-                if (e.seriesKey in tombstoned) { skipped++; continue }
-                lib.upsert(LibraryEntryEntity(e.seriesKey, e.anilistId, e.muSeriesId, status.name, e.chaptersRead.coerceAtLeast(0),
+                if (key in tombstoned) { skipped++; continue }
+                lib.upsert(LibraryEntryEntity(key, anilistId, e.muSeriesId, status.name, e.chaptersRead.coerceAtLeast(0),
                     e.rating?.takeIf { it in 1..10 }, e.statusSource, e.chaptersSource, e.addedAt, e.updatedAt, e.ratingUpdatedAt, e.notes))
                 added++
             } else {
-                when (val o = LibraryMerger.merge(existing, false, e.seriesKey, e.anilistId, e.muSeriesId, status, e.chaptersRead, t)) {
+                when (val o = LibraryMerger.merge(existing, false, key, anilistId, e.muSeriesId, status, e.chaptersRead, t)) {
                     is MergeOutcome.Raised -> { lib.upsert(o.entry); raised++ }
                     else -> unchanged++
                 }
             }
-            kept += e.seriesKey
+            // Its IDs, titles and metadata are restored only when it was restored under the backup's own key.
+            if (key == e.seriesKey) kept += key
         }
 
         val inLibrary = lib.all().map { it.seriesKey }.toSet()
-        backup.removed.filter { it.seriesKey !in inLibrary && it.seriesKey !in tombstoned }
+        backup.removed.map { it.copy(seriesKey = keyHere(it.seriesKey)) }
+            .filter { it.seriesKey !in inLibrary && it.seriesKey !in tombstoned }
             .forEach { lib.addTombstone(LibraryTombstoneEntity(it.seriesKey, it.removedAt)) }
 
         val haveIds = lib.allIds().map { it.seriesKey }.toSet()
@@ -133,7 +147,7 @@ class LibraryBackupService(private val db: UserDatabase, private val now: () -> 
         backup.meta.filter { it.seriesKey !in haveMeta && it.seriesKey in kept }
             .forEach { lib.upsertMeta(SeriesMetaCacheEntity(it.seriesKey, it.recordJson, it.fetchedAt)) }
         val haveFeedback = lib.feedback().map { it.seriesKey to it.kind }.toSet()
-        backup.feedback.filter { (it.seriesKey to it.kind) !in haveFeedback }
+        backup.feedback.map { it.copy(seriesKey = keyHere(it.seriesKey)) }.filter { (it.seriesKey to it.kind) !in haveFeedback }.distinct()
             .forEach { lib.addFeedback(FeedbackEntity(seriesKey = it.seriesKey, kind = it.kind, createdAt = it.createdAt)) }
 
         return RestoreReport(added, raised, unchanged, skipped, invalid)
