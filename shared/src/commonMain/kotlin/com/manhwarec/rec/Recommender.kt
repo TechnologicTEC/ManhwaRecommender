@@ -1,0 +1,252 @@
+package com.manhwarec.rec
+
+import com.manhwarec.catalog.CatalogSeries
+import com.manhwarec.rec.ComponentWeights.Companion.COMMUNITY
+import com.manhwarec.rec.ComponentWeights.Companion.MOMENTUM
+import com.manhwarec.rec.ComponentWeights.Companion.NEIGHBOURS
+import com.manhwarec.rec.ComponentWeights.Companion.POPULARITY
+import com.manhwarec.rec.ComponentWeights.Companion.QUALITY
+import com.manhwarec.rec.ComponentWeights.Companion.TASTE
+import kotlin.math.ln
+import kotlin.math.roundToInt
+
+enum class SeriesStatusFilter { ONGOING, COMPLETED }
+
+data class RecFilter(
+    /** AniList main genres. Empty = all. */
+    val genres: Set<String> = emptySet(),
+    /** True: a series must have every chosen genre. False: any of them. */
+    val matchAll: Boolean = true,
+    val status: SeriesStatusFilter? = null,
+    val minChapters: Int? = null,
+)
+
+data class Recommendation(
+    val series: CatalogSeries,
+    val score: Double,
+    /** Each part as a 0–1 percentile within the candidate pool. */
+    val components: Map<String, Double>,
+    val reasons: List<String>,
+)
+
+data class RecResult(val items: List<Recommendation>, val poolSize: Int, val skippedUnknownChapters: Int)
+
+data class GenreShare(val genre: String, val share: Double, val catalogueCount: Int)
+
+/**
+ * Scores every eligible catalogue series against your library. Explainable by construction: the
+ * score is a weighted sum of six parts, and the reasons are the parts that contributed most.
+ */
+class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig = RecConfig()) {
+    private val byId: Map<Int, CatalogSeries> = catalog.associateBy { it.anilistId }
+    private val features = FeatureSpace(catalog.map { it.record }, cfg)
+    private val vectors: Map<Int, SparseVec> = catalog.associate { it.anilistId to features.vector(it.record) }
+
+    /** AniList community recommendations, in both directions (a → b and b → a add up). */
+    private val edges: Map<Int, Map<Int, Int>> = buildMap<Int, MutableMap<Int, Int>> {
+        for (s in catalog) for (r in s.record.recommendations) {
+            getOrPut(s.anilistId) { mutableMapOf() }.merge(r.toAnilistId, r.rating, Int::plus)
+            getOrPut(r.toAnilistId) { mutableMapOf() }.merge(s.anilistId, r.rating, Int::plus)
+        }
+    }
+
+    fun isEligible(s: CatalogSeries): Boolean {
+        val r = s.record
+        return r.country in cfg.countries && r.format !in cfg.excludedFormats &&
+            (cfg.includeAdult || !r.isAdult) && r.status != "NOT_YET_RELEASED"
+    }
+
+    /** Main genres in the catalogue, ordered by how much of your (positively weighted) history has them. */
+    fun genreOrder(library: List<LibraryItem>): List<GenreShare> {
+        val pos = library.mapNotNull { item -> item.record?.let { it to libraryWeight(item, cfg) } }.filter { it.second > 0 }
+        val total = pos.sumOf { it.second }.takeIf { it > 0 } ?: 1.0
+        val counts = byId.values.filter(::isEligible).flatMap { it.record.genres }.groupingBy { it }.eachCount()
+        return counts.keys.map { g ->
+            GenreShare(g, pos.filter { g in it.first.genres }.sumOf { it.second } / total, counts.getValue(g))
+        }.sortedWith(compareByDescending<GenreShare> { it.share }.thenByDescending { it.catalogueCount })
+    }
+
+    fun recommend(
+        library: List<LibraryItem>,
+        excluded: Set<Int>,
+        filter: RecFilter = RecFilter(),
+        limit: Int = 20,
+    ): RecResult {
+        val weighted = library.mapNotNull { item ->
+            val rec = item.record ?: return@mapNotNull null
+            val w = libraryWeight(item, cfg)
+            if (w == 0.0) null else Triple(item, w, vectors[rec.anilistId] ?: features.vector(rec))
+        }
+        val profile = FeatureSpace.normalize(buildMap {
+            for ((_, w, v) in weighted) for ((f, x) in v) merge(f, w * x, Double::plus)
+        })
+        val positives = weighted.filter { it.second > 0 }
+        val libraryIds = library.mapNotNull { it.anilistId }.toSet()
+
+        var unknownChapters = 0
+        val genreSet = filter.genres.map { it.lowercase() }.toSet()
+        val pool = byId.values.filter { s ->
+            if (s.anilistId in excluded || s.anilistId in libraryIds || !isEligible(s)) return@filter false
+            val r = s.record
+            if (genreSet.isNotEmpty()) {
+                val g = r.genres.map { it.lowercase() }.toSet()
+                if (filter.matchAll && !g.containsAll(genreSet)) return@filter false
+                if (!filter.matchAll && g.none { it in genreSet }) return@filter false
+            }
+            when (filter.status) {
+                SeriesStatusFilter.ONGOING -> if (r.status != "RELEASING" && r.status != "HIATUS") return@filter false
+                SeriesStatusFilter.COMPLETED -> if (r.status != "FINISHED") return@filter false
+                null -> {}
+            }
+            if (filter.minChapters != null) {
+                val ch = knownChapters(s)
+                if (ch == null) { unknownChapters++; return@filter false }
+                if (ch < filter.minChapters) return@filter false
+            }
+            true
+        }
+        if (pool.isEmpty()) return RecResult(emptyList(), 0, unknownChapters)
+
+        class Raw(
+            val s: CatalogSeries, val taste: Double, val neighbours: Double, val near: List<Pair<LibraryItem, Double>>,
+            val community: Double, val communityFrom: List<LibraryItem>, val quality: Double?, val popularity: Double,
+            val muGain: Double?, val trend: Double?,
+        )
+
+        val raws = pool.map { s ->
+            val v = vectors.getValue(s.anilistId)
+            val sims = positives.map { (item, w, lv) -> Triple(item, w, FeatureSpace.dot(lv, v)) }
+            val top = sims.sortedByDescending { it.second * it.third }.take(cfg.neighbourCount)
+            val neighbours = if (top.isEmpty()) 0.0 else top.sumOf { it.second * it.third } / top.size
+            val near = sims.filter { it.third >= cfg.reasonSimilarity }.sortedByDescending { it.second * it.third }
+                .take(2).map { it.first to it.third }
+            val e = edges[s.anilistId].orEmpty()
+            val contributions = weighted.mapNotNull { (item, w, _) ->
+                val votes = e[item.record!!.anilistId] ?: return@mapNotNull null
+                item to w * ln(1.0 + votes)
+            }
+            Raw(
+                s = s,
+                taste = FeatureSpace.dot(profile, v),
+                neighbours = neighbours,
+                near = near,
+                community = contributions.sumOf { it.second },
+                communityFrom = contributions.filter { it.second > 0 }.sortedByDescending { it.second }.take(2).map { it.first },
+                quality = quality(s),
+                popularity = ln(1.0 + (s.record.popularity ?: 0)),
+                muGain = muMonthlyGain(s),
+                trend = s.record.trending?.let { t -> t / ln(2.0 + (s.record.popularity ?: 0)) },
+            )
+        }
+
+        val pTaste = percentiles(raws.map { it.taste })
+        val pNear = percentiles(raws.map { it.neighbours })
+        val pComm = percentiles(raws.map { it.community })
+        val pQual = percentiles(raws.map { it.quality })
+        val pPop = percentiles(raws.map { it.popularity })
+        val pGain = percentiles(raws.map { it.muGain })
+        val pTrend = percentiles(raws.map { it.trend })
+        val w = cfg.weights.asMap()
+
+        val scored = raws.indices.map { i ->
+            val momentum = listOfNotNull(
+                pGain[i].takeIf { raws[i].muGain != null }, pTrend[i].takeIf { raws[i].trend != null },
+            ).maxOrNull() ?: 0.5
+            val comps = mapOf(
+                TASTE to pTaste[i], NEIGHBOURS to pNear[i], COMMUNITY to pComm[i],
+                QUALITY to pQual[i], POPULARITY to pPop[i], MOMENTUM to momentum,
+            )
+            val score = comps.entries.sumOf { (k, v) -> (w[k] ?: 0.0) * v }
+            Triple(i, score, comps)
+        }.sortedByDescending { it.second }
+
+        val items = scored.take(limit).map { (i, score, comps) ->
+            val r = raws[i]
+            Recommendation(r.s, score, comps, explain(r.s, comps, r.near, r.communityFrom, r.muGain, profile))
+        }
+        return RecResult(items, pool.size, unknownChapters)
+    }
+
+    private fun explain(
+        s: CatalogSeries, comps: Map<String, Double>, near: List<Pair<LibraryItem, Double>>,
+        communityFrom: List<LibraryItem>, muGain: Double?, profile: SparseVec,
+    ): List<String> {
+        val w = cfg.weights.asMap()
+        val reasons = mutableListOf<Pair<Double, String>>()
+        fun contribution(k: String) = (w[k] ?: 0.0) * (comps[k] ?: 0.0)
+        fun name(i: LibraryItem) = "${i.title} (${i.status.reasonLabel(i.rating)})"
+
+        if (near.isNotEmpty()) {
+            reasons += contribution(NEIGHBOURS) to "Similar to ${near.joinToString(" and ") { name(it.first) }}"
+        }
+        if (communityFrom.isNotEmpty() && (comps[COMMUNITY] ?: 0.0) >= 0.6) {
+            reasons += contribution(COMMUNITY) to "AniList readers of ${communityFrom.joinToString(" and ") { it.title }} recommend it"
+        }
+        val v = vectors.getValue(s.anilistId)
+        val shared = v.keys.mapNotNull { f -> (profile[f] ?: 0.0).let { p -> if (p > 0) f to p * v.getValue(f) else null } }
+            .sortedByDescending { it.second }.take(3).map { FeatureSpace.label(it.first) }
+        if (shared.isNotEmpty()) reasons += contribution(TASTE) * 0.9 to "Matches your taste: ${shared.joinToString(", ")}"
+
+        val st = s.stats
+        when {
+            st?.muBayesian != null && (st.muVotes ?: 0) >= 50 && st.muBayesian >= 7.8 ->
+                reasons += contribution(QUALITY) to "Rated ${fmt1(st.muBayesian)} on MangaUpdates (${compact(st.muVotes!!)} votes)"
+            (s.record.meanScore ?: 0) >= 78 ->
+                reasons += contribution(QUALITY) to "AniList score ${s.record.meanScore}%"
+            st?.mdBayesian != null && st.mdBayesian >= 8.0 ->
+                reasons += contribution(QUALITY) to "Rated ${fmt1(st.mdBayesian)} on MangaDex"
+        }
+        if (muGain != null && muGain >= 0.25 && st?.muOldRankMonth != null && st.muRankMonth != null) {
+            reasons += contribution(MOMENTUM) to "Climbing MangaUpdates' monthly chart: #${st.muOldRankMonth} → #${st.muRankMonth}"
+        } else if ((comps[MOMENTUM] ?: 0.0) >= 0.9 && (s.record.trending ?: 0) > 0) {
+            reasons += contribution(MOMENTUM) to "Trending on AniList right now"
+        }
+        if ((comps[POPULARITY] ?: 0.0) >= 0.95 && s.record.popularity != null) {
+            reasons += contribution(POPULARITY) to "Widely read: ${compact(s.record.popularity)} AniList members"
+        }
+        return reasons.sortedByDescending { it.first }.take(3).map { it.second }
+            .ifEmpty { listOf("Popular and well rated among Korean series you haven't read") }
+    }
+
+    private fun knownChapters(s: CatalogSeries): Int? = s.record.chapters ?: s.stats?.muLatestChapter
+
+    private fun quality(s: CatalogSeries): Double? {
+        val parts = listOfNotNull(
+            s.record.meanScore?.let { it / 10.0 },
+            s.stats?.muBayesian?.takeIf { (s.stats.muVotes ?: 0) >= 20 },
+            s.stats?.mdBayesian,
+        )
+        return if (parts.isEmpty()) null else parts.average()
+    }
+
+    private fun muMonthlyGain(s: CatalogSeries): Double? {
+        val now = s.stats?.muRankMonth ?: return null
+        val old = s.stats.muOldRankMonth ?: return null
+        return ((old - now).toDouble() / old).coerceIn(-1.0, 1.0)
+    }
+
+    companion object {
+        /** Percentile rank (0–1) of each value; ties share a rank; missing values sit at 0.5. */
+        fun percentiles(values: List<Double?>): List<Double> {
+            val present = values.withIndex().filter { it.value != null }.sortedBy { it.value }
+            val out = MutableList(values.size) { 0.5 }
+            if (present.size <= 1) return out
+            var i = 0
+            while (i < present.size) {
+                var j = i
+                while (j + 1 < present.size && present[j + 1].value == present[i].value) j++
+                val rank = (i + j) / 2.0 / (present.size - 1)
+                for (k in i..j) out[present[k].index] = rank
+                i = j + 1
+            }
+            return out
+        }
+
+        fun fmt1(d: Double) = ((d * 10).roundToInt() / 10.0).toString()
+        fun compact(n: Int): String = when {
+            n >= 1_000_000 -> "${fmt1(n / 1_000_000.0)}M"
+            n >= 1_000 -> "${fmt1(n / 1_000.0)}k"
+            else -> n.toString()
+        }
+    }
+}
