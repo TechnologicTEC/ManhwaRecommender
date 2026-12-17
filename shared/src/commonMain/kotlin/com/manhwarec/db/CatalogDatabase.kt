@@ -141,6 +141,9 @@ abstract class CatalogDao {
     @Query("SELECT anilistId, displayTitle, popularity FROM series") abstract suspend fun heads(): List<CatalogSeriesHead>
     @Query("SELECT * FROM series WHERE anilistId IN (:ids)") abstract suspend fun seriesByIds(ids: List<Int>): List<CatalogSeriesEntity>
     @Query("SELECT * FROM series_xref WHERE anilistId IN (:ids)") abstract suspend fun xrefsByIds(ids: List<Int>): List<SeriesXrefEntity>
+    @Query("SELECT * FROM stats_latest WHERE anilistId = :anilistId") abstract suspend fun statsFor(anilistId: Int): StatsLatestEntity?
+    @Query("SELECT * FROM stats_delta WHERE anilistId = :anilistId") abstract suspend fun deltaFor(anilistId: Int): StatsDeltaEntity?
+    @Query("SELECT title FROM series_title WHERE anilistId = :anilistId") abstract suspend fun titlesFor(anilistId: Int): List<String>
 
     @Query("DELETE FROM series") protected abstract suspend fun clearSeries()
     @Query("DELETE FROM series_title") protected abstract suspend fun clearTitles()

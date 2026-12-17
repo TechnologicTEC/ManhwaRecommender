@@ -139,6 +139,7 @@ interface LibraryDao {
 
     @Query("SELECT * FROM feedback") suspend fun feedback(): List<FeedbackEntity>
     @Insert suspend fun addFeedback(f: FeedbackEntity)
+    @Query("DELETE FROM feedback WHERE seriesKey = :key AND kind = :kind") suspend fun deleteFeedback(key: String, kind: String)
 }
 
 @Dao

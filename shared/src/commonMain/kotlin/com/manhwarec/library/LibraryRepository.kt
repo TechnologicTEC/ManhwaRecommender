@@ -31,6 +31,6 @@ suspend fun UserDatabase.libraryItems(catalog: LoadedCatalog?): List<LibraryItem
 suspend fun UserDatabase.excludedAnilistIds(): Set<Int> {
     val lib = library()
     val removed = lib.tombstones().mapNotNull { SeriesKey.anilistIdOf(it.seriesKey) }
-    val notInterested = lib.feedback().filter { it.kind == "NOT_INTERESTED" }.mapNotNull { SeriesKey.anilistIdOf(it.seriesKey) }
+    val notInterested = lib.feedback().filter { it.kind == FeedbackKind.NOT_INTERESTED.name }.mapNotNull { SeriesKey.anilistIdOf(it.seriesKey) }
     return (removed + notInterested).toSet()
 }
