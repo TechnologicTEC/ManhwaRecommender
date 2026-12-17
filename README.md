@@ -5,7 +5,7 @@ A personal Android app that recommends Korean manhwa I haven't read yet, based o
 - [Plan](docs/plan.md)
 - [Architecture](docs/architecture.md)
 
-Status: Phases 1–4 built (command-line recommender, nightly catalogue on GitHub Actions, Android app with your library and recommendations). Phase 5 is tuning and polish.
+Status: Phases 1–5 built: command-line recommender, nightly catalogue on GitHub Actions, and the Android app (library, recommendations, tuning), released as a signed APK. See [Install on your phone](#install-on-your-phone).
 
 ## Command line
 
@@ -27,12 +27,14 @@ Then, from the repository folder:
 | `.\mr.cmd recommend --genre Fantasy` | Top 20 in one or more main genres (`--genre Action,Fantasy`; add `--any` to match any of them). |
 | `.\mr.cmd genres` | Main genres, ordered by how much of your history falls in each. |
 | `.\mr.cmd eval` | Holdout test: hides some series you liked and checks they'd be recommended, against a popularity-only baseline. |
+| `.\mr.cmd eval --tune --save` | Tunes the recommender's weights on your library and keeps them only if they find more hidden series (see [Tuning](#tuning-the-recommender)). |
 | `.\mr.cmd library` | Library summary (`--all` lists everything). |
 
 Filters for `recommend`: `--ongoing`, `--completed`, `--min-chapters 100`, `-n 30`, `--why` (score breakdown).
 
 Your library, the catalogue and API caches live in `data/local/` and your exports in `data/import/`; both folders are git-ignored.
-Recommender weights can be overridden in `data/local/rec-config.json` (same fields as `RecConfig`).
+Recommender weights can be overridden in `data/local/rec-config.json` (same fields as `RecConfig`); `mr eval --tune --save` writes it.
+`mr sync` and `mr import` also move series you kept as MangaUpdates-only to their AniList entry once AniList has them (status, rating and chapters kept).
 
 ## Nightly catalogue (Phase 2)
 
@@ -51,19 +53,49 @@ The run fails (and GitHub emails you) only if AniList fails or the history can't
 
 Run it locally (writes to `data/server/`, never `data/local/`): `.\mr.cmd refresh --publish-dir out`.
 
-## Android app (Phases 3–4)
+## Install on your phone
 
-Build the app (needs the Android SDK; Gradle finds it through `ANDROID_HOME` or a git-ignored `local.properties` with `sdk.dir=...`):
+The app is a signed APK file you install yourself ("sideloading"); it isn't on the Play Store.
+
+**Build it** (needs JDK 21 and the Android SDK; Gradle finds the SDK through `ANDROID_HOME` or a git-ignored `local.properties` with `sdk.dir=...`):
 
 ```powershell
-.\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:assembleRelease
 ```
 
-The file is `app\build\outputs\apk\debug\app-debug.apk`. Copy it to the phone and open it (Android asks you to allow installing from that app once), or with the phone plugged in and USB debugging on: `adb install -r app\build\outputs\apk\debug\app-debug.apk`.
+The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). The first release (1.0) is also copied to `dist\ManhwaRecommender-1.0.apk`. Both folders are git-ignored.
+
+**Install it, either way:**
+
+- *Copy the file.* Plug the phone in by USB (choose "File transfer" on the phone) and copy the APK to its Download folder, or send it to yourself (Google Drive, email). On the phone, open it from the **Files** app. Android asks once to allow installing apps from that app: allow it, go back, tap **Install**. If Play Protect says the app is from an unknown developer, tap **More details → Install anyway** (it's your own app, signed with your own key).
+- *USB debugging (adb).* On the phone: **Settings → About phone → Software information**, tap **Build number** seven times to turn on Developer options; then **Settings → Developer options → USB debugging** on. Plug the phone in and allow this computer when the phone asks. Then:
+
+  ```powershell
+  & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r app\build\outputs\apk\release\app-release.apk
+  ```
+
+On first start the app downloads the series catalogue (about 9 MB; it waits for a connection if there's none). Then import your MangaFire export on the **Import** tab.
+
+**Updating:** build again and install the new APK the same way, over the old one. Your library, ratings and settings stay. This only works with the same signing key (below).
+
+**If you installed a test (debug) build before:** a release build can't be installed over it, because they're signed with different keys. In the old app, **Settings → Export library**, then uninstall it, install the release APK and **Settings → Import library**.
+
+### The signing key
+
+Every version of the app must be signed with the same key, or Android refuses to install it over the previous one. The key and its password live outside the repository, in `%USERPROFILE%\.manhwarec`:
+
+- `manhwarec-release.p12`: the key.
+- `keystore.properties`: where the key is and its password (a long random one), which Gradle reads when it builds the release APK.
+
+**Back up that folder** (USB stick, cloud drive, or the password file in a password manager). If it's lost, a new version can only be installed after uninstalling the app, which deletes the library on the phone unless you exported it first. Never put either file in the repository; `.gitignore` refuses them anyway. `scripts\make-signing-key.ps1` made them and won't overwrite an existing key. A build without the key still works but gives an unsigned APK that can't be installed.
+
+## Android app (Phases 3–5)
+
+For development, `.\gradlew.bat :app:assembleDebug` builds `app\build\outputs\apk\debug\app-debug.apk` (signed with a development key, so it can't be swapped with the release build without uninstalling).
 
 What it does so far:
 
-- **For You** (the first tab): your top 20 Korean series you haven't read, each with up to three reasons ("Similar to X you're reading", "AniList readers of Y recommend it", "Rated 8.3 on MangaUpdates"...). Same list as `mr recommend`. It updates by itself when your library changes. The first list after opening the app (or after a new catalogue download) takes a few seconds while the catalogue is read; after that it's quick.
+- **For You** (the first tab): your top 20 Korean series you haven't read, each with up to three reasons ("Similar to X you're reading", "AniList readers of Y recommend it", "Rated 8.3 on MangaUpdates"...). Same list as `mr recommend`. It updates by itself when your library changes. The first list after opening the app takes about 2 seconds (it says which of three steps it's on): the app keeps a small copy of what the recommender needs, made once right after each catalogue download.
 - **By Genre**: tap one or more main genres (the ones you read most are listed first) and choose whether a series needs **all of them** or **any of them**. Top 20 in those genres.
 - **Filters** on both lists: **Ongoing** or **Completed**, and a minimum length (30, 50, 100 or 200 chapters). With a minimum length, series whose chapter count isn't known are left out, and the list says how many. The filters are remembered and shared by both lists.
 - On each recommendation: **Not interested** hides it from now on (tap **Undo** on the message that appears, or later **Show again** in Settings), and **Add to library** asks for a status and adds it. Tap the card for its **Series Detail**.
@@ -71,8 +103,26 @@ What it does so far:
 - **Library**: every series with its status, chapters read and your 1–10 rating. Filter by status or rating, sort by recently updated, title or rating. Tap a series to change anything or remove it (a removed series is never added back by an import; Settings lists them with **Allow again**). **Add** searches every known title of a series (English, romanised, Korean, MangaUpdates names), then AniList for anything not in the catalogue.
 - **Rate finished** (the star at the top of Library): your Completed series without a rating, one card at a time. Tap 1–10, or swipe the card away to skip it.
 - **Import**: pick your MangaFire CSV. Same rules as `mr import`: new series are added, chapters only go up, statuses and ratings you set are never changed. Rows it can't match with confidence wait in a review list where you pick the series or leave it out. Importing the same file again won't ask about those rows a second time, unless a row has changed (for example, it gained a link). It looks every series up online, so a large export takes a few minutes; the screen stays on meanwhile.
-- **Settings**: when the catalogue was built and last checked, **Refresh data now**, **Export / Import library** as a JSON file (importing a saved copy follows the same rules as a re-import), and the series you marked **Not interested**, each with **Show again**.
+- **Settings**: when the catalogue was built and last checked, **Refresh data now**, **Recommender weights** (see [Tuning](#tuning-the-recommender)), **Export / Import library** as a JSON file (importing a saved copy follows the same rules as a re-import), and the series you marked **Not interested**, each with **Show again**.
+- **When something's missing or wrong**, the screen says what and offers one next step: the catalogue downloading or waiting for internet (**Open internet settings**), a failed download (**Try again**), a damaged catalogue (**Download it again**), an empty library (**Import MangaFire export**), filters that leave nothing (**Clear filters** / **Show series with any of them**). A note above the lists says when the catalogue is more than 3 days old or a source failed in the last nightly update.
+- A series you kept as **MangaUpdates-only** at import review moves to its AniList entry by itself once AniList adds it (checked after each catalogue download), keeping its status, rating and chapters; if you'd also added the AniList copy, the two are combined.
 
 The chart uses [Vico](https://github.com/patrykandpatrick/vico) (free, open source), the chart library the plan picked.
 
 Where things live on the phone: your library is `user.db`, the only file included in Android's automatic backup to your Google account. The catalogue (`catalog.db`, about 27 MB) is downloaded on first start and then checked each night on Wi-Fi when the battery isn't low; it only downloads when the nightly build changed and its format matches the app, and it is checked against its published checksum before it replaces the old one.
+
+## Tuning the recommender
+
+The recommender adds up six parts (your taste, similarity to your favourites, AniList readers' picks, ratings, popularity, rising). Tuning finds the mix that works best for *your* history: it hides some series you like, checks which weights bring them back near the top, and only keeps weights that do better than the current ones on a fresh set of hidden series. Nothing is guessed: if there isn't enough to go on (fewer than 20 series you're reading, finished or rated 6+), it says so.
+
+**On the phone** (simplest, since your ratings live there): **Settings → Recommender weights → Tune on my library**. It takes a minute or two; it shows the current and tuned results side by side, and **Use tuned weights** appears only if they're better. **Back to the built-in weights** undoes it.
+
+**On the PC:** `.\mr.cmd sync`, then `.\mr.cmd eval --tune --save` (about 20 seconds). To use the result on the phone, copy `data\local\rec-config.json` to the phone and pick it in **Settings → Recommender weights → Load from file**. (The ratings you give on the phone don't reach the PC's library, so once you've rated, tune on the phone.)
+
+**When to re-tune:**
+
+1. After you've rated your finished series (**Library → ★ Rate finished**). Ratings are the strongest signal; today there are none, so tuning only sees statuses.
+2. After about 25 nightly runs, when 30-day popularity changes exist (roughly mid-January 2027 if the nightly job runs every day). Before that, "rising" is judged from AniList's trending and MangaUpdates' chart.
+3. Then now and again, after rating 10 or more new series.
+
+Measured on 18 Dec 2026 (no ratings, 1 day of history): the built-in weights find 14.5% of hidden series in the top 20 (35.0% in the top 50), popularity alone 14.1% (25.0%), tuned weights 23.6% (45.0%).
