@@ -7,14 +7,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,9 +68,9 @@ fun WeightsCard(historyDays: Int?, snackbar: SnackbarHostState) {
         }
     }
 
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Text("Recommender weights", style = MaterialTheme.typography.titleMedium)
+    AppCard(Modifier.fillMaxWidth(), spacing = 0.dp) {
+        Column {
+            Text("Which weights recommendations use", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
             Text(
                 when (current.source) {
                     WeightsSource.DEFAULT -> "Using the built-in weights."
@@ -89,12 +85,12 @@ fun WeightsCard(historyDays: Int?, snackbar: SnackbarHostState) {
 
             when (val t = tune) {
                 is TuneState.Running -> {
-                    Text("${t.text}… This takes a minute or two; you can leave this screen.", Modifier.padding(top = 8.dp))
+                    Text("${t.text}… This takes a minute or two; you can leave this screen.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
                     LinearProgressIndicator(progress = { t.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
                 }
                 is TuneState.Done -> {
                     val s = t.summary
-                    Text("Series you liked, hidden and looked for again (${s.positives} in all; higher is better):", Modifier.padding(top = 8.dp))
+                    Text("Series you liked, hidden and looked for again (${s.positives} in all; higher is better):", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
                     Text("Current weights: ${s.current.line()}", style = MaterialTheme.typography.bodySmall)
                     Text("Tuned weights: ${s.tuned.line()}", style = MaterialTheme.typography.bodySmall)
                     Text("(Popularity alone: top 20: ${pct(s.current.baselineHitRate20)}, top 50: ${pct(s.current.baselineHitRate50)})",
@@ -103,33 +99,33 @@ fun WeightsCard(historyDays: Int?, snackbar: SnackbarHostState) {
                         Text("Tuned: ${s.tunedWeights.describe()}", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                            Button(onClick = {
+                            PrimaryButton("Use tuned weights", onClick = {
                                 graph.weights.useTuned(s.tunedWeights, "Found ${pct(s.tuned.hitRate50)} of hidden series in the top 50 (was ${pct(s.current.hitRate50)}).")
                                 graph.tuner.dismiss()
-                            }) { Text("Use tuned weights") }
-                            TextButton(onClick = { graph.tuner.dismiss() }) { Text("Keep current") }
+                            })
+                            AppTextButton("Keep current", onClick = { graph.tuner.dismiss() })
                         }
                     } else {
-                        Text("The tuned weights aren't better than the current ones, so there's nothing to change.", Modifier.padding(top = 4.dp))
-                        TextButton(onClick = { graph.tuner.dismiss() }) { Text("OK") }
+                        Text("The tuned weights aren't better than the current ones, so there's nothing to change.", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
+                        AppTextButton("OK", onClick = { graph.tuner.dismiss() })
                     }
                 }
                 TuneState.NotEnough -> {
                     Text("Not enough to tune on yet: it needs at least $MIN_POSITIVES_TO_TUNE series you're reading, finished or rated 6 or more.",
-                        Modifier.padding(top = 8.dp))
-                    TextButton(onClick = { graph.tuner.dismiss() }) { Text("OK") }
+                        Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                    AppTextButton("OK", onClick = { graph.tuner.dismiss() })
                 }
                 is TuneState.Failed -> {
                     Text("Tuning didn't finish: ${t.message}", Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { graph.tuner.dismiss() }) { Text("OK") }
+                    AppTextButton("OK", onClick = { graph.tuner.dismiss() })
                 }
                 TuneState.Idle -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    Button(onClick = { graph.tuner.start() }, enabled = graph.catalog.exists) { Text("Tune on my library") }
-                    OutlinedButton(onClick = { load.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { Text("Load from file") }
+                    PrimaryButton("Tune on my library", onClick = { graph.tuner.start() }, enabled = graph.catalog.exists)
+                    TonalButton("Load from file", onClick = { load.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }, height = 48.dp)
                 }
             }
             if (current.source != WeightsSource.DEFAULT && tune !is TuneState.Running) {
-                TextButton(onClick = { graph.weights.reset() }) { Text("Back to the built-in weights") }
+                AppTextButton("Back to the built-in weights", onClick = { graph.weights.reset() }, modifier = Modifier.padding(top = 4.dp))
             }
             Text(
                 "Tuning hides some series you like, checks which weights find them again, and only offers weights that do better. " +

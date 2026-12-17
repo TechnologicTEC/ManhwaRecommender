@@ -5,7 +5,13 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,21 +21,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +44,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.manhwarec.app.R
+import com.manhwarec.model.SeriesRecord
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.manhwarec.app.data.CatalogScheduler
 import com.manhwarec.app.data.ImportState
@@ -60,9 +62,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Import a MangaFire export, see what it did, and settle the rows it couldn't match on its own. */
 @Composable
-fun ImportScreen() {
+fun ImportScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val graph = context.graph
     val scope = rememberCoroutineScope()
@@ -89,49 +91,55 @@ fun ImportScreen() {
         }
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Import") }) }, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
-        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Scaffold(topBar = { AppTopBar("Import", onBack) }, snackbarHost = { AppSnackbarHost(snackbar) }) { padding ->
+        LazyColumn(
+            Modifier.padding(padding).fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("MangaFire export", style = MaterialTheme.typography.titleMedium)
-                        Text("Pick the CSV file MangaFire gave you. Safe to repeat with a newer export: new series are added and " +
-                            "chapters read only ever go up. Statuses and ratings you set in the app are never changed.",
-                            style = MaterialTheme.typography.bodyMedium)
-                        Button(onClick = { pick.launch(CSV_TYPES) }, enabled = !running, modifier = Modifier.padding(top = 12.dp)) {
-                            Text("Choose CSV file")
+                AppCard(Modifier.fillMaxWidth(), padding = PaddingValues(20.dp), spacing = 12.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                            AppIcon(R.drawable.ic_upload, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("MangaFire export", style = MaterialTheme.typography.titleMedium)
+                            Text("The CSV from MangaFire → Export", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                    Text(
+                        "Safe to repeat with a newer export: new series are added and chapter counts only go up. " +
+                            "Statuses and ratings you set in the app are never changed.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    PrimaryButton("Choose CSV file", onClick = { pick.launch(CSV_TYPES) }, icon = R.drawable.ic_upload, enabled = !running,
+                        modifier = Modifier.fillMaxWidth())
                 }
             }
             if (catalogVersion >= 0 && !graph.catalog.exists) item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("The series catalogue isn't downloaded yet. Import still works, but rows without links match better with it, " +
-                            "and it saves a slow lookup.")
-                        TextButton(onClick = { CatalogScheduler.refreshNow(context) }) { Text("Download it now") }
-                    }
+                AppCard(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerHigh, spacing = 0.dp,
+                    padding = PaddingValues(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+                    Text("The series catalogue isn't downloaded yet. Import still works, but rows without links match better with it, " +
+                        "and it saves a slow lookup.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
+                    AppTextButton("Download it now", onClick = { CatalogScheduler.refreshNow(context) }, modifier = Modifier.offset(x = (-12).dp))
                 }
             }
             when (val s = state) {
                 is ImportState.Running -> item {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("Importing ${s.fileName}", style = MaterialTheme.typography.titleMedium)
-                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
-                            s.log.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        }
+                    AppCard(Modifier.fillMaxWidth()) {
+                        Text("Importing ${s.fileName}", style = MaterialTheme.typography.titleSmall)
+                        LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
+                        s.log.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
                 is ImportState.Done -> item { Summary(s.fileName, s.report) { graph.imports.dismiss() } }
                 is ImportState.Failed -> item {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text(s.message)
-                            Row {
-                                if (s.offline) TextButton(onClick = { openInternetSettings(context) }) { Text("Open internet settings") }
-                                TextButton(onClick = { graph.imports.dismiss() }) { Text("OK") }
-                            }
+                    AppCard(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.errorContainer, spacing = 4.dp) {
+                        Text(s.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                        Row {
+                            if (s.offline) AppTextButton("Open internet settings", onClick = { openInternetSettings(context) },
+                                color = MaterialTheme.colorScheme.onErrorContainer)
+                            AppTextButton("OK", onClick = { graph.imports.dismiss() }, color = MaterialTheme.colorScheme.onErrorContainer)
                         }
                     }
                 }
@@ -140,9 +148,11 @@ fun ImportScreen() {
             val items = review.orEmpty()
             if (items.isNotEmpty()) {
                 item {
-                    Text("Needs your review (${items.size})", style = MaterialTheme.typography.titleMedium)
-                    Text("These rows couldn't be matched with confidence. Pick the right series, or leave it out. Nothing is guessed.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle("Needs your review (${items.size})")
+                        Text("These rows couldn't be matched with confidence. Pick the right series, or leave it out. Nothing is guessed.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 items(items, key = { it.id }) { item ->
                     ReviewCard(item, enabled = !running) { choice ->
@@ -173,33 +183,42 @@ private fun readText(context: Context, uri: Uri): Pair<String, String> {
 
 @Composable
 private fun Summary(fileName: String, r: ImportReport, onDismiss: () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Text("Imported $fileName", style = MaterialTheme.typography.titleMedium)
-            SummaryLine("Rows in the file", r.total)
-            SummaryLine("Added to your library", r.added)
-            SummaryLine("Chapters raised", r.raised)
-            SummaryLine("Already up to date", r.unchanged)
-            if (r.skippedRemoved > 0) SummaryLine("Skipped (you removed them)", r.skippedRemoved)
-            if (r.leftOut > 0) SummaryLine("Left out (your earlier choice)", r.leftOut)
-            SummaryLine("Need your review", r.review)
-            if (r.viaCounts.isNotEmpty()) Text("Matched by: " + r.viaCounts.entries.joinToString { "${VIA[it.key] ?: it.key} ${it.value}" },
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-            r.raisedLines.take(5).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-            TextButton(onClick = onDismiss) { Text("OK") }
+    AppCard(Modifier.fillMaxWidth(), spacing = 12.dp) {
+        Text("Imported $fileName", style = MaterialTheme.typography.titleSmall.copy(lineHeight = 22.sp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CountTile(r.added, "added", Modifier.weight(1f))
+            CountTile(r.raised, "updated", Modifier.weight(1f))
+            CountTile(r.review, "to review", Modifier.weight(1f), highlight = r.review > 0)
         }
+        val more = listOfNotNull(
+            "${r.total} rows in the file",
+            "${r.unchanged} already up to date",
+            r.skippedRemoved.takeIf { it > 0 }?.let { "$it skipped (you removed them)" },
+            r.leftOut.takeIf { it > 0 }?.let { "$it left out (your earlier choice)" },
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(more.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (r.viaCounts.isNotEmpty()) Text("Matched by: " + r.viaCounts.entries.joinToString(" · ") { "${VIA[it.key] ?: it.key} ${it.value}" },
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            r.raisedLines.take(5).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+        AppTextButton("OK", onClick = onDismiss, modifier = Modifier.offset(x = (-12).dp))
+    }
+}
+
+/** One of the three result numbers; "to review" is highlighted when there's something to do. */
+@Composable
+private fun CountTile(n: Int, label: String, modifier: Modifier, highlight: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier.background(if (highlight) colors.primaryContainer else colors.surfaceContainerHigh, RoundedCornerShape(14.dp)).padding(12.dp),
+    ) {
+        Text("$n", style = MaterialTheme.typography.headlineSmall, color = if (highlight) colors.onPrimaryContainer else colors.onSurface)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = if (highlight) colors.onPrimaryContainer else colors.onSurfaceVariant)
     }
 }
 
 private val VIA = mapOf("link" to "links", "via_mal" to "MAL link", "via_mangadex" to "MangaUpdates link", "fuzzy" to "title", "manual" to "your earlier choice")
-
-@Composable
-private fun SummaryLine(label: String, n: Int) {
-    Row(Modifier.fillMaxWidth()) {
-        Text(label, Modifier.weight(1f))
-        Text("$n", fontWeight = FontWeight.SemiBold)
-    }
-}
 
 @Composable
 private fun ReviewCard(item: ReviewItemEntity, enabled: Boolean, onChoice: (ReviewChoice) -> Unit) {
@@ -215,32 +234,40 @@ private fun ReviewCard(item: ReviewItemEntity, enabled: Boolean, onChoice: (Revi
         if (c.anilistId != null) ReviewChoice.Pick(c.anilistId!!, status) else ReviewChoice.KeepMangaUpdatesOnly(c.muSeriesId!!, status)
     )
 
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Text(row.title, style = MaterialTheme.typography.titleMedium)
-            Text("CSV line ${row.line} · ${row.folder} · ${row.chapters} ch", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(REASONS[item.reason] ?: item.reason, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
-            Text(item.detail, style = MaterialTheme.typography.bodySmall)
-            if (candidates.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            candidates.forEach { c ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(c.title, style = MaterialTheme.typography.bodyLarge)
-                        val bits = listOfNotNull(
-                            c.anilistId?.let { "AniList $it" } ?: if (c.note.isEmpty()) "MangaUpdates only" else null,
-                            c.score.takeIf { it > 0 }?.let { "match ${(it * 100).toInt()}%" },
-                            c.note.ifEmpty { null },
-                        )
-                        Text(bits.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    TextButton(enabled = enabled, onClick = { if (needsStatus) pending = c else choose(c, null) }) { Text("This one") }
+    var covers by remember(item.id) { mutableStateOf<Map<Int, SeriesRecord>>(emptyMap()) }
+    LaunchedEffect(item.id) { covers = graph.recs.records(candidates.mapNotNull { it.anilistId }) }
+
+    AppCard(Modifier.fillMaxWidth(), spacing = 10.dp) {
+        Text(row.title, style = MaterialTheme.typography.titleMedium)
+        Text("CSV line ${row.line} · ${row.folder} · ${row.chapters} ch", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            REASONS[item.reason] ?: item.reason,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+        if (item.detail.isNotBlank()) Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        candidates.forEach { c ->
+            val rec = c.anilistId?.let { covers[it] }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CoverBox(rec?.coverUrl, c.title, Modifier.size(40.dp, 58.dp), RoundedCornerShape(6.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(c.title, style = MaterialTheme.typography.labelMedium)
+                    val bits = listOfNotNull(
+                        rec?.subtitle()?.ifEmpty { null },
+                        c.anilistId?.let { "AniList $it" } ?: if (c.note.isEmpty()) "MangaUpdates only" else null,
+                        c.score.takeIf { it > 0 }?.let { "match ${(it * 100).toInt()}%" },
+                        c.note.ifEmpty { null },
+                    )
+                    Text(bits.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                AppTextButton("This one", enabled = enabled, onClick = { if (needsStatus) pending = c else choose(c, null) })
             }
-            Row {
-                TextButton(enabled = enabled, onClick = { askLink = true }) { Text("Other AniList link…") }
-                TextButton(enabled = enabled, onClick = { onChoice(ReviewChoice.Dismiss) }) { Text("Leave out") }
-            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.offset(x = (-12).dp)) {
+            AppTextButton("Other AniList link…", enabled = enabled, onClick = { askLink = true })
+            AppTextButton("Leave out", enabled = enabled, onClick = { onChoice(ReviewChoice.Dismiss) })
         }
     }
 

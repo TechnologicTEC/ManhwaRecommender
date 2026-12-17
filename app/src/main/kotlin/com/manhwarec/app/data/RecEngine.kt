@@ -163,6 +163,15 @@ class RecEngine(private val graph: AppGraph) {
         }
     } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyMap() }
 
+    /** Catalogue records for a few series: covers and info lines for the import review. Empty without a catalogue. */
+    suspend fun records(ids: List<Int>): Map<Int, SeriesRecord> = if (ids.isEmpty()) emptyMap() else try {
+        withContext(Dispatchers.IO) {
+            graph.catalog.read { db ->
+                db.catalog().seriesByIds(ids).associate { it.anilistId to catalogJson.decodeFromString(SeriesRecord.serializer(), it.recordJson) }
+            }.orEmpty()
+        }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyMap() }
+
     /** The catalogue as the recommender sees it (for tuning). Null when none has been downloaded. */
     suspend fun loadedCatalog(): LoadedCatalog? = sessionLock.withLock {
         try { loadedLocked(graph.catalog.version.value) } finally { _stage.value = null }
