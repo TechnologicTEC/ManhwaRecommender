@@ -30,6 +30,7 @@ android {
         targetSdk = 37
         versionCode = 3
         versionName = "1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -44,6 +45,11 @@ android {
     }
 
     buildTypes {
+        // A separate app id, so a debug build (and the UI tests) can sit beside the installed release
+        // with its own, empty library.
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             // R8 removes unused code and makes the rest faster (Compose especially).
             isMinifyEnabled = true
@@ -97,4 +103,9 @@ dependencies {
     implementation(libs.vico.compose)
     implementation(libs.vico.compose.m3)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }
