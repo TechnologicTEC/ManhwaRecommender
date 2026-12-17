@@ -10,8 +10,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
 
-data class CatalogInfo(val builtAt: Long?, val snapshotDate: String?, val historyDays: Int?, val seriesCount: Int)
+data class CatalogInfo(
+    val builtAt: Long?,
+    val snapshotDate: String?,
+    val historyDays: Int?,
+    val seriesCount: Int,
+    /** Sources that failed in the nightly update that built it (their numbers were carried forward). */
+    val failedSources: List<String> = emptyList(),
+)
 
 /**
  * The downloaded catalogue. Screens read it through [read]; a download swaps the file underneath,
@@ -41,7 +49,9 @@ class CatalogStore(private val context: Context, private val io: () -> CatalogSy
     suspend fun info(): CatalogInfo? = runCatching {
         read { d ->
             val meta = d.catalog().meta().associate { it.key to it.value }
-            CatalogInfo(meta["built_at"]?.toLongOrNull(), meta["snapshot_date"], meta["history_days"]?.toIntOrNull(), d.catalog().seriesCount())
+            val health = meta["source_health"]?.let { runCatching { Json.decodeFromString<Map<String, Boolean>>(it) }.getOrNull() }.orEmpty()
+            CatalogInfo(meta["built_at"]?.toLongOrNull(), meta["snapshot_date"], meta["history_days"]?.toIntOrNull(), d.catalog().seriesCount(),
+                health.filterValues { !it }.keys.sorted())
         }
     }.getOrNull()
 

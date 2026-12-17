@@ -78,8 +78,15 @@ fun AppNav() {
         },
     ) { padding ->
         NavHost(nav, startDestination = ForYouRoute, modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
-            composable<ForYouRoute> { ForYouScreen(onOpen = { nav.navigate(DetailRoute(it)) }) }
-            composable<ByGenreRoute> { ByGenreScreen(onOpen = { nav.navigate(DetailRoute(it)) }) }
+            val toImport = {
+                nav.navigate(ImportRoute) {
+                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+            composable<ForYouRoute> { ForYouScreen(onOpen = { nav.navigate(DetailRoute(it)) }, onImport = toImport) }
+            composable<ByGenreRoute> { ByGenreScreen(onOpen = { nav.navigate(DetailRoute(it)) }, onImport = toImport) }
             composable<LibraryRoute> {
                 LibraryScreen(
                     onEdit = { nav.navigate(EditRoute(it)) },

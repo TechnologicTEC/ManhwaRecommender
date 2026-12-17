@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.manhwarec.app.data.SearchHit
+import com.manhwarec.app.data.isNetworkProblem
 import com.manhwarec.app.graph
 import com.manhwarec.library.AddOutcome
 import com.manhwarec.model.SeriesKey
@@ -87,7 +88,8 @@ fun AddScreen(onBack: () -> Unit) {
             try {
                 online = graph.search.anilist(q); onlineQuery = q
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                snackbar.showSnackbar("AniList search failed: ${e.message ?: e}")
+                snackbar.showSnackbar(if (isNetworkProblem(e)) "No internet connection, so AniList can't be searched right now."
+                    else "AniList search failed: ${e.message ?: e}")
             } finally { busy = false }
         }
     }

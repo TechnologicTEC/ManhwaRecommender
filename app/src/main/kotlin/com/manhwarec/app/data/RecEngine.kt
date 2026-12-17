@@ -34,6 +34,8 @@ import java.util.concurrent.ConcurrentHashMap
 sealed interface RecUi {
     /** No catalogue downloaded yet. */
     data object NoCatalogue : RecUi
+    /** The catalogue file is there but can't be read (damaged): it needs downloading again. */
+    data object Broken : RecUi
     data class Failed(val message: String) : RecUi
     data class Ready(val result: RecResult, val libraryEmpty: Boolean) : RecUi
 }
@@ -93,8 +95,11 @@ class RecEngine(private val graph: AppGraph) {
     private suspend fun computeLocked(filter: RecFilter, limit: Int): RecUi {
         val inputs = inputs()
         results[filter]?.let { (i, ui) -> if (i == inputs) return ui }
+        val s = try { session() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            Log.w(AppGraph.TAG, "Catalogue unreadable", e)
+            return RecUi.Broken
+        } ?: return RecUi.NoCatalogue
         val ui = try {
-            val s = session() ?: return RecUi.NoCatalogue
             val t0 = System.currentTimeMillis()
             _stage.value = RecStage.SCORING
             val result = try {

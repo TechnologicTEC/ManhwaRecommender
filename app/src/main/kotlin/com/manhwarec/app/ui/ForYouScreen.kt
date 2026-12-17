@@ -19,13 +19,13 @@ import com.manhwarec.app.graph
 /** Your top 20 overall, each with why. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ForYouScreen(onOpen: (Int) -> Unit) {
+fun ForYouScreen(onOpen: (Int) -> Unit, onImport: () -> Unit) {
     val graph = LocalContext.current.graph
     val snackbar = remember { SnackbarHostState() }
     val filter by graph.prefs.recFilter.collectAsStateWithLifecycle()
     Scaffold(topBar = { TopAppBar(title = { Text("For You") }) }, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
         Box(Modifier.padding(padding)) {
-            RecList(filter, snackbar, onOpen) {
+            RecList(filter, snackbar, onOpen, onImport = onImport) {
                 item(key = "filters") { RecFilterBar(filter) { status, min -> graph.prefs.setRecFilter(status, min) } }
             }
         }

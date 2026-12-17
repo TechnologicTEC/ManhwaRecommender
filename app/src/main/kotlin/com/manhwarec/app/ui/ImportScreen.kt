@@ -128,7 +128,10 @@ fun ImportScreen() {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                         Column(Modifier.padding(16.dp)) {
                             Text(s.message)
-                            TextButton(onClick = { graph.imports.dismiss() }) { Text("OK") }
+                            Row {
+                                if (s.offline) TextButton(onClick = { openInternetSettings(context) }) { Text("Open internet settings") }
+                                TextButton(onClick = { graph.imports.dismiss() }) { Text("OK") }
+                            }
                         }
                     }
                 }

@@ -48,7 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.manhwarec.app.data.CatalogScheduler
+import com.manhwarec.app.data.CatalogInfo
 import com.manhwarec.app.data.RecStage
 import com.manhwarec.app.data.RecUi
 import com.manhwarec.app.graph
@@ -122,6 +122,8 @@ fun RecList(
     snackbar: SnackbarHostState,
     onOpen: (Int) -> Unit,
     idleText: String = "",
+    /** Opens the Import tab (the next step when the library is empty). */
+    onImport: () -> Unit = {},
     header: LazyListScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -139,6 +141,9 @@ fun RecList(
     var hidden by remember { mutableStateOf(setOf<Int>()) }
     var adding by remember { mutableStateOf<Recommendation?>(null) }
 
+    var info by remember { mutableStateOf<CatalogInfo?>(null) }
+    LaunchedEffect(version) { info = graph.catalog.info() }
+
     LaunchedEffect(filter, rows, excluded, version, weights, retry) {
         if (filter == null || rows == null || excluded == null) return@LaunchedEffect
         busy = true
@@ -149,6 +154,7 @@ fun RecList(
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item(key = "notice") { CatalogueNotice(info) }
         header()
         item(key = "progress") {
             Box(Modifier.fillMaxWidth().height(4.dp)) {
@@ -159,35 +165,28 @@ fun RecList(
         when {
             filter == null -> item(key = "idle") { Message(idleText) }
             current == null -> item(key = "loading") { LoadingSteps(stage) }
-            current is RecUi.NoCatalogue -> item(key = "nocat") {
-                Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("The series catalogue isn't downloaded yet", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(8.dp))
-                    Text("It downloads by itself when the phone is online. Recommendations appear here as soon as it's in.",
-                        textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = { CatalogScheduler.refreshNow(context) }) { Text("Download now") }
-                }
-            }
+            current is RecUi.NoCatalogue -> item(key = "nocat") { CatalogueMissing() }
+            current is RecUi.Broken -> item(key = "broken") { CatalogueBroken() }
             current is RecUi.Failed -> item(key = "failed") {
-                Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Couldn't work out recommendations", style = MaterialTheme.typography.titleMedium)
-                    Text(current.message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = { retry++ }) { Text("Try again") }
-                    Text("If this keeps happening, Settings → Refresh data now replaces the catalogue.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                }
+                StatusPanel(
+                    "Couldn't work out recommendations", current.message, action = "Try again", onAction = { retry++ },
+                    note = "If this keeps happening, Settings → Refresh data now replaces the catalogue.",
+                )
             }
             current is RecUi.Ready -> {
                 val r = current.result
-                if (current.libraryEmpty) item(key = "nolib") {
-                    Message("Your library is empty, so these are simply popular, well-rated series. Import your MangaFire export (Import tab) for picks based on what you read.")
-                }
                 val shown = r.items.filter { it.series.anilistId !in hidden }
-                if (shown.isEmpty()) item(key = "empty") {
-                    Message("Nothing matches these filters. Try fewer genres, \"any of\", or a shorter minimum length.")
-                } else item(key = "count") {
+                if (current.libraryEmpty && shown.isNotEmpty()) item(key = "nolib") {
+                    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("Your library is empty", style = MaterialTheme.typography.titleSmall)
+                            Text("So these are simply popular, well-rated series. Import your MangaFire export for picks based on what you read.",
+                                style = MaterialTheme.typography.bodyMedium)
+                            Button(onClick = onImport, modifier = Modifier.padding(top = 8.dp)) { Text("Import MangaFire export") }
+                        }
+                    }
+                }
+                if (shown.isEmpty()) item(key = "empty") { NoMatches(filter) } else item(key = "count") {
                     Text(
                         "Top ${r.items.size} of ${r.poolSize} Korean series you haven't read" +
                             if (r.skippedUnknownChapters > 0) " (${r.skippedUnknownChapters} left out: chapter count unknown)" else "",
@@ -260,6 +259,32 @@ private fun LoadingSteps(stage: RecStage?) {
         Text(
             if (stage == null) "Finding series for you…" else "${stage.text}… (step ${stage.step} of ${RecStage.STEPS})",
             textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** No series left for this filter: offer the one change most likely to bring some back. */
+@Composable
+private fun NoMatches(filter: RecFilter) {
+    val graph = LocalContext.current.graph
+    val pick by graph.prefs.genrePick.collectAsStateWithLifecycle()
+    when {
+        filter.status != null || filter.minChapters != null -> StatusPanel(
+            "Nothing matches these filters",
+            "No series you haven't read is " + listOfNotNull(
+                filter.status?.let { if (it == SeriesStatusFilter.ONGOING) "ongoing" else "completed" },
+                filter.minChapters?.let { "at least $it chapters long" },
+            ).joinToString(" and ") + (if (filter.genres.isNotEmpty()) " in these genres." else "."),
+            action = "Clear filters", onAction = { graph.prefs.setRecFilter(null, null) },
+        )
+        filter.genres.size > 1 && filter.matchAll -> StatusPanel(
+            "No series has all of these genres",
+            "Among series you haven't read, none is ${filter.genres.joinToString(" + ")}.",
+            action = "Show series with any of them", onAction = { graph.prefs.setGenrePick(pick.copy(matchAll = false)) },
+        )
+        else -> StatusPanel(
+            "Nothing left to recommend here",
+            "You've read, removed or hidden every series that fits. Series you marked \"Not interested\" can be shown again in Settings.",
         )
     }
 }

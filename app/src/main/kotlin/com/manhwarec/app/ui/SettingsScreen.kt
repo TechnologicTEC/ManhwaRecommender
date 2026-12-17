@@ -103,6 +103,15 @@ fun SettingsScreen() {
                             (i.historyDays?.let { " · $it day(s) of history" } ?: ""),
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    i?.failedSources?.takeIf { it.isNotEmpty() }?.let { failed ->
+                        Text("In the nightly update that built it, ${failed.joinToString(" and ") { sourceName(it) }} couldn't be reached; " +
+                            "those numbers are carried over from an earlier day.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                    }
+                    i?.ageDays()?.takeIf { it >= STALE_DAYS }?.let { age ->
+                        Text("It's $age days old. The nightly update normally gives a new one each day.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
+                    }
                     lastCheck?.let { c ->
                         Text("Last check ${CatalogWorker.dateTime(c.at)}: ${c.message}", style = MaterialTheme.typography.bodySmall,
                             color = if (c.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,

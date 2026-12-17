@@ -38,7 +38,7 @@ import com.manhwarec.rec.GenreShare
 /** Top 20 within the main genres you pick; the picker lists the genres you read most first. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ByGenreScreen(onOpen: (Int) -> Unit) {
+fun ByGenreScreen(onOpen: (Int) -> Unit, onImport: () -> Unit) {
     val graph = LocalContext.current.graph
     val snackbar = remember { SnackbarHostState() }
     val filter by graph.prefs.recFilter.collectAsStateWithLifecycle()
@@ -46,7 +46,8 @@ fun ByGenreScreen(onOpen: (Int) -> Unit) {
     val rows by graph.library.rows.collectAsStateWithLifecycle()
     val version by graph.catalog.version.collectAsStateWithLifecycle()
     var genres by remember { mutableStateOf<List<GenreShare>?>(null) }
-    LaunchedEffect(rows, version) { if (rows != null) genres = graph.recs.genreOrder() }
+    var looked by remember { mutableStateOf(false) }
+    LaunchedEffect(rows, version) { if (rows != null) { genres = graph.recs.genreOrder(); looked = true } }
 
     // A genre no longer in the catalogue is simply ignored.
     val known = genres?.map { it.genre }?.toSet()
@@ -55,7 +56,14 @@ fun ByGenreScreen(onOpen: (Int) -> Unit) {
 
     Scaffold(topBar = { TopAppBar(title = { Text("By Genre") }) }, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
         Box(Modifier.padding(padding)) {
-            RecList(recFilter, snackbar, onOpen, idleText = "Pick one or more genres above. The ones you read most come first.") {
+            // Genres come from the catalogue: without one (or with a damaged one) there's nothing to pick yet.
+            if (looked && genres == null) {
+                Column {
+                    if (graph.catalog.exists) CatalogueBroken() else CatalogueMissing()
+                }
+                return@Box
+            }
+            RecList(recFilter, snackbar, onOpen, idleText = "Pick one or more genres above. The ones you read most come first.", onImport = onImport) {
                 item(key = "genres") {
                     Column(Modifier.padding(horizontal = 16.dp)) {
                         val g = genres

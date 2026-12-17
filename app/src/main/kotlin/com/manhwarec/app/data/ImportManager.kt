@@ -21,7 +21,7 @@ sealed interface ImportState {
     data object Idle : ImportState
     data class Running(val fileName: String, val log: List<String>) : ImportState
     data class Done(val fileName: String, val report: ImportReport) : ImportState
-    data class Failed(val fileName: String, val message: String) : ImportState
+    data class Failed(val fileName: String, val message: String, val offline: Boolean = false) : ImportState
 }
 
 /** Runs a MangaFire CSV import in the background (it keeps going if you switch screens). */
@@ -38,7 +38,10 @@ class ImportManager(private val graph: AppGraph) {
             } catch (e: CancellationException) { throw e } catch (e: CsvFormatException) {
                 ImportState.Failed(fileName, "This doesn't look like a MangaFire export: ${e.message}")
             } catch (e: Exception) {
-                ImportState.Failed(fileName, "Import stopped: ${e.message ?: e}. Nothing is lost; you can run it again.")
+                if (isNetworkProblem(e)) ImportState.Failed(fileName,
+                    "No internet connection. Import looks every series up on AniList and MangaUpdates, so it needs one. " +
+                        "Nothing was changed; connect and choose the file again.", offline = true)
+                else ImportState.Failed(fileName, "Import stopped: ${e.message ?: e}. Nothing is lost; you can run it again.")
             }
             graph.library.refresh()
         }

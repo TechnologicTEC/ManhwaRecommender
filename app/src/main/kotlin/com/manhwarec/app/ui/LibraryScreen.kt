@@ -117,7 +117,8 @@ fun LibraryScreen(onEdit: (String) -> Unit, onAdd: () -> Unit, onRate: () -> Uni
                     }
                     val shown = all.query(LibraryQuery(status, rating, sort, text))
                     if (shown.isEmpty()) {
-                        Text("Nothing matches these filters.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        StatusPanel("Nothing matches these filters", "No series in your library fits them.", action = "Show everything",
+                            onAction = { status = null; rating = RatingFilter.ANY; text = "" })
                     }
                     LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
                         items(shown, key = { it.key }) { r -> LibraryItem(r) { onEdit(r.key) }; HorizontalDivider() }
