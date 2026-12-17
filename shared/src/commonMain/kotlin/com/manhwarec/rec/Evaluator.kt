@@ -1,5 +1,6 @@
 package com.manhwarec.rec
 
+import com.manhwarec.catalog.CatalogSeries
 import com.manhwarec.model.LibraryStatus
 import kotlin.random.Random
 
@@ -31,17 +32,21 @@ fun evaluate(
     folds: Int = 10,
     holdout: Double = 0.2,
     seed: Int = 42,
+    /** Called after each ranking, with how many are done out of how many. */
+    progress: (Int, Int) -> Unit = { _, _ -> },
 ): EvalReport {
     val positives = library.filter { it.anilistId in eligibleIds && libraryWeight(it, cfg) > 0 }
     val hideN = (positives.size * holdout).toInt().coerceAtLeast(1)
     val rnd = Random(seed)
     var hit20 = 0.0; var hit50 = 0.0; var base20 = 0.0; var base50 = 0.0; var pctSum = 0.0; var pctN = 0
+    val dropped = library.filter { it.status == LibraryStatus.DROPPED && it.anilistId in eligibleIds }
+    val total = folds + dropped.size
 
-    repeat(folds) {
+    repeat(folds) { fold ->
         val hidden = positives.shuffled(rnd).take(hideN)
         val hiddenIds = hidden.mapNotNull { it.anilistId }.toSet()
         val visible = library.filter { it.anilistId !in hiddenIds }
-        val ranking = recommender.recommend(visible, emptySet(), limit = Int.MAX_VALUE).items.map { it.series.anilistId }
+        val ranking = recommender.recommend(visible, emptySet(), limit = Int.MAX_VALUE, explain = false).items.map { it.series.anilistId }
         hit20 += ranking.take(20).count { it in hiddenIds }.toDouble() / hiddenIds.size
         hit50 += ranking.take(50).count { it in hiddenIds }.toDouble() / hiddenIds.size
         val baseline = ranking.sortedByDescending { popularity[it] ?: 0 }
@@ -49,11 +54,12 @@ fun evaluate(
         base50 += baseline.take(50).count { it in hiddenIds }.toDouble() / hiddenIds.size
         val pos = ranking.withIndex().associate { it.value to it.index }
         hiddenIds.forEach { id -> pos[id]?.let { pctSum += 1.0 - it.toDouble() / (ranking.size - 1).coerceAtLeast(1); pctN++ } }
+        progress(fold + 1, total)
     }
 
-    val dropped = library.filter { it.status == LibraryStatus.DROPPED && it.anilistId in eligibleIds }
-    val droppedPct = dropped.mapNotNull { d ->
-        val ranking = recommender.recommend(library - d, emptySet(), limit = Int.MAX_VALUE).items.map { it.series.anilistId }
+    val droppedPct = dropped.mapIndexedNotNull { n, d ->
+        val ranking = recommender.recommend(library - d, emptySet(), limit = Int.MAX_VALUE, explain = false).items.map { it.series.anilistId }
+        progress(folds + n + 1, total)
         val i = ranking.indexOf(d.anilistId)
         if (i < 0) null else 1.0 - i.toDouble() / (ranking.size - 1).coerceAtLeast(1)
     }
@@ -89,29 +95,57 @@ fun tuneWeights(
     holdout: Double = 0.2,
     seed: Int = 1000,
     grid: List<ComponentWeights> = defaultGrid(),
+    /** Called after each fold is scored, with how many are done out of [folds]. */
+    progress: (Int, Int) -> Unit = { _, _ -> },
 ): List<TuneResult> {
     val positives = library.filter { it.anilistId in eligibleIds && libraryWeight(it, cfg) > 0 }
     val hideN = (positives.size * holdout).toInt().coerceAtLeast(1)
     val rnd = Random(seed)
     val keys = ComponentWeights().asMap().keys.toList()
     // Per fold: component matrix (items x parts) and which rows are hidden positives.
-    val foldData = (0 until folds).map {
+    val foldData = (0 until folds).map { fold ->
         val hidden = positives.shuffled(rnd).take(hideN).mapNotNull { it.anilistId }.toSet()
-        val items = recommender.recommend(library.filter { it.anilistId !in hidden }, emptySet(), limit = Int.MAX_VALUE).items
-        val matrix = items.map { r -> DoubleArray(keys.size) { k -> r.components[keys[k]] ?: 0.5 } }
-        val isHidden = items.map { it.series.anilistId in hidden }
+        val items = recommender.recommend(library.filter { it.anilistId !in hidden }, emptySet(), limit = Int.MAX_VALUE, explain = false).items
+        val matrix = Array(items.size) { i -> DoubleArray(keys.size) { k -> items[i].components[keys[k]] ?: 0.5 } }
+        val isHidden = BooleanArray(items.size) { items[it].series.anilistId in hidden }
+        progress(fold + 1, folds)
         Triple(matrix, isHidden, hidden.size)
     }
     return grid.map { w ->
         val wv = keys.map { w.asMap().getValue(it) }.toDoubleArray()
         var h20 = 0.0; var h50 = 0.0
         for ((matrix, isHidden, n) in foldData) {
-            val order = matrix.indices.sortedByDescending { i -> var s = 0.0; for (k in wv.indices) s += wv[k] * matrix[i][k]; s }
-            h20 += order.take(20).count { isHidden[it] }.toDouble() / n
-            h50 += order.take(50).count { isHidden[it] }.toDouble() / n
+            val (top20, top50) = hiddenInTop(matrix, isHidden, wv)
+            h20 += top20.toDouble() / n
+            h50 += top50.toDouble() / n
         }
         TuneResult(w, h20 / folds, h50 / folds)
     }.sortedByDescending { it.objective }
+}
+
+/**
+ * How many hidden rows land in the top 20 and top 50 when rows are ranked by weights · row, highest
+ * first, ties in list order (the same as a stable sort). Keeps only the best 50, so it doesn't sort
+ * thousands of rows for each of thousands of weight combinations.
+ */
+internal fun hiddenInTop(matrix: Array<DoubleArray>, isHidden: BooleanArray, weights: DoubleArray): Pair<Int, Int> {
+    val k = 50
+    val topScore = DoubleArray(k)
+    val topHidden = BooleanArray(k)
+    var n = 0
+    for (i in matrix.indices) {
+        val row = matrix[i]
+        var s = 0.0
+        for (j in weights.indices) s += weights[j] * row[j]
+        if (n == k && s <= topScore[k - 1]) continue // a tie with the last place comes after it, so it's out
+        var pos = if (n < k) n++ else k - 1
+        while (pos > 0 && topScore[pos - 1] < s) { topScore[pos] = topScore[pos - 1]; topHidden[pos] = topHidden[pos - 1]; pos-- }
+        topScore[pos] = s
+        topHidden[pos] = isHidden[i]
+    }
+    var h20 = 0; var h50 = 0
+    for (i in 0 until n) if (topHidden[i]) { h50++; if (i < 20) h20++ }
+    return h20 to h50
 }
 
 fun defaultGrid(): List<ComponentWeights> {
@@ -122,4 +156,45 @@ fun defaultGrid(): List<ComponentWeights> {
             out += ComponentWeights(t / sum, n / sum, c / sum, q / sum, p / sum, m / sum)
         }
     return out
+}
+
+/** Below this many series you liked (in the catalogue), a holdout test hides too few to tune on. */
+const val MIN_POSITIVES_TO_TUNE = 20
+
+/** What tuning found: the weights in use and the best ones found, both checked on the same fresh folds. */
+data class TuneSummary(
+    val positives: Int,
+    val current: EvalReport,
+    val tuned: EvalReport,
+    val tunedWeights: ComponentWeights,
+) {
+    /** The tuned weights find more hidden series than the current ones (by at least half a point). */
+    val improves: Boolean get() = (tuned.hitRate20 + tuned.hitRate50) / 2 > (current.hitRate20 + current.hitRate50) / 2 + 0.005
+}
+
+/**
+ * Tunes the six component weights on your library and checks the result: searches the weights on one
+ * set of holdout folds, then runs the current and the best weights on a fresh set of folds, so the
+ * comparison isn't flattered by the search. Null when there are fewer than [MIN_POSITIVES_TO_TUNE]
+ * series you liked. Used by `mr eval --tune` and by the phone's Settings.
+ */
+fun tuneAndCheck(
+    catalog: Collection<CatalogSeries>,
+    library: List<LibraryItem>,
+    cfg: RecConfig,
+    folds: Int = 10,
+    /** Which step is running ("tune" or "check"), and how far along it is. */
+    progress: (String, Int, Int) -> Unit = { _, _, _ -> },
+): TuneSummary? {
+    val rec = Recommender(catalog, cfg)
+    val eligible = catalog.filter(rec::isEligible).map { it.anilistId }.toSet()
+    val positives = library.count { it.anilistId in eligible && libraryWeight(it, cfg) > 0 }
+    if (positives < MIN_POSITIVES_TO_TUNE) return null
+    val popularity = catalog.associate { it.anilistId to (it.record.popularity ?: 0) }
+    val best = tuneWeights(rec, library, eligible, cfg, folds) { d, t -> progress("tune", d, t) }.first().weights
+    var offset = 0
+    val current = evaluate(rec, library, eligible, popularity, cfg, folds) { d, t -> offset = t; progress("check", d, 2 * t) }
+    val tunedCfg = cfg.copy(weights = best)
+    val tuned = evaluate(Recommender(catalog, tunedCfg), library, eligible, popularity, tunedCfg, folds) { d, t -> progress("check", offset + d, 2 * t) }
+    return TuneSummary(positives, current, tuned, best)
 }

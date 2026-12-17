@@ -27,8 +27,14 @@ import com.manhwarec.rec.RecFilter
 import com.manhwarec.rec.Recommendation
 import com.manhwarec.rec.Recommender
 import com.manhwarec.rec.SeriesStatusFilter
+import com.manhwarec.catalog.CatalogSeries
+import com.manhwarec.rec.EvalReport
+import com.manhwarec.rec.LibraryItem
+import com.manhwarec.rec.MIN_POSITIVES_TO_TUNE
+import com.manhwarec.rec.RecConfig
 import com.manhwarec.rec.evaluate
-import com.manhwarec.rec.tuneWeights
+import com.manhwarec.rec.tuneAndCheck
+import kotlinx.serialization.json.Json
 import com.manhwarec.resolve.IdResolver
 import kotlinx.coroutines.runBlocking
 import java.io.File
@@ -218,33 +224,17 @@ class GenresCmd : MrCommand("genres", "Main genres, ordered by how much of your 
 class EvalCmd : MrCommand("eval", "Holdout test: hide some series you liked and check they'd be recommended.") {
     private val folds by option("--folds").int().default(10)
     private val tune by option("--tune", help = "Search for better weights on separate folds, then report").flag()
-    private val save by option("--save", help = "With --tune: save the best weights to data/local/rec-config.json").flag()
+    private val save by option("--save", help = "With --tune: save the tuned weights to data/local/rec-config.json if they do better").flag()
 
     override suspend fun AppContext.body() {
         val catalog = catalog()
         if (catalog.series.isEmpty()) { echo("No catalogue yet. Run: mr sync  (or mr fetch to build one locally)"); throw ProgramResult(1) }
-        var cfg = config()
+        val cfg = config()
         val library = userDb.libraryItems(catalog)
-        val probe = Recommender(catalog.series.values, cfg)
-        val eligible = catalog.series.values.filter(probe::isEligible).map { it.anilistId }.toSet()
-        val popularity = catalog.series.mapValues { it.value.record.popularity ?: 0 }
-        if (tune) {
-            echo("Tuning weights on $folds separate folds...")
-            val results = tuneWeights(probe, library, eligible, cfg, folds)
-            val best = results.first()
-            val current = tuneWeights(probe, library, eligible, cfg, folds, grid = listOf(cfg.weights)).first()
-            echo("  current weights: top20 %.1f%%, top50 %.1f%%".format(current.hitRate20 * 100, current.hitRate50 * 100))
-            echo("  best weights:    top20 %.1f%%, top50 %.1f%%  -> %s".format(best.hitRate20 * 100, best.hitRate50 * 100,
-                best.weights.asMap().entries.joinToString { "${it.key} %.2f".format(it.value) }))
-            cfg = cfg.copy(weights = best.weights)
-            if (save) {
-                java.io.File(dataDir, "rec-config.json").writeText(
-                    kotlinx.serialization.json.Json { prettyPrint = true; encodeDefaults = true }.encodeToString(com.manhwarec.rec.RecConfig.serializer(), cfg))
-                echo("  saved to data/local/rec-config.json")
-            }
-            echo("\nChecking the chosen weights on fresh folds:")
-        }
+        if (tune) { tune(catalog.series.values, library, cfg, catalog.meta["history_days"]); return }
         val rec = Recommender(catalog.series.values, cfg)
+        val eligible = catalog.series.values.filter(rec::isEligible).map { it.anilistId }.toSet()
+        val popularity = catalog.series.mapValues { it.value.record.popularity ?: 0 }
         echo("Running $folds folds...")
         val r = evaluate(rec, library, eligible, popularity, cfg, folds)
         echo("")
@@ -254,6 +244,36 @@ class EvalCmd : MrCommand("eval", "Holdout test: hide some series you liked and 
         echo("Average position of hidden series: top %.1f%% of the pool".format((1 - r.hiddenMeanPercentile) * 100))
         r.droppedMeanPercentile?.let {
             echo("Average position of your Dropped series (${r.droppedCount}): top %.1f%% of the pool (lower in the list is better)".format((1 - it) * 100))
+        }
+    }
+
+    private fun AppContext.tune(catalog: Collection<CatalogSeries>, library: List<LibraryItem>, cfg: RecConfig, historyDays: String?) {
+        echo("Library: ${library.count { it.rating != null }} rated series; catalogue history: ${historyDays ?: "?"} day(s).")
+        echo("Tuning on $folds folds, then checking current and tuned weights on $folds fresh folds...")
+        var step = ""
+        val s = tuneAndCheck(catalog, library, cfg, folds) { now, _, _ ->
+            if (now != step) { step = now; echo(if (now == "tune") "  searching weights..." else "  checking on fresh folds...") }
+        }
+        if (s == null) {
+            echo("Not enough series you liked to tune on yet (needs $MIN_POSITIVES_TO_TUNE Reading/Completed or rated 6+ series in the catalogue).")
+            return
+        }
+        fun row(name: String, r: EvalReport) = echo("  %-16s top20 %5.1f%%   top50 %5.1f%%   (popularity-only: %.1f%% / %.1f%%)"
+            .format(name, r.hitRate20 * 100, r.hitRate50 * 100, r.baselineHitRate20 * 100, r.baselineHitRate50 * 100))
+        echo("")
+        echo("Hidden series found again (${s.positives} series you liked; higher is better):")
+        row("current weights", s.current)
+        row("tuned weights", s.tuned)
+        echo("  tuned: " + s.tunedWeights.asMap().entries.joinToString { "${it.key} %.2f".format(it.value) })
+        when {
+            !s.improves -> echo("The tuned weights aren't better, so nothing was saved.")
+            !save -> echo("Better. Add --save to use them (saved to data/local/rec-config.json).")
+            else -> {
+                File(dataDir, "rec-config.json").writeText(
+                    Json { prettyPrint = true; encodeDefaults = true }.encodeToString(RecConfig.serializer(), cfg.copy(weights = s.tunedWeights)))
+                echo("Saved to data/local/rec-config.json. mr recommend uses it from now on; to use it on the phone,")
+                echo("copy that file to the phone and pick it in Settings -> Recommender weights -> Load from file.")
+            }
         }
     }
 }

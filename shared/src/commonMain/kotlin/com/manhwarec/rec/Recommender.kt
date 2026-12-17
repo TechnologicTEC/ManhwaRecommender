@@ -71,6 +71,8 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
         excluded: Set<Int>,
         filter: RecFilter = RecFilter(),
         limit: Int = 20,
+        /** False skips writing reasons (the evaluation ranks every series and never shows them). */
+        explain: Boolean = true,
     ): RecResult {
         val weighted = library.mapNotNull { item ->
             val rec = item.record ?: return@mapNotNull null
@@ -170,7 +172,7 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
 
         val items = scored.take(limit).map { (i, score, comps) ->
             val r = raws[i]
-            Recommendation(r.s, score, comps, explain(r.s, comps, r.near, r.communityFrom, r.muGain, profile))
+            Recommendation(r.s, score, comps, if (explain) explain(r.s, comps, r.near, r.communityFrom, r.muGain, profile) else emptyList())
         }
         return RecResult(items, pool.size, unknownChapters)
     }
