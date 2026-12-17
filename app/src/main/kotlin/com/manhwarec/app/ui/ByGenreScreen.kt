@@ -6,20 +6,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,9 +30,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.manhwarec.app.data.GenrePick
 import com.manhwarec.app.graph
 import com.manhwarec.rec.GenreShare
+import kotlin.math.roundToInt
+
+private const val SUBTITLE = "Your most-read genres come first"
 
 /** Top 20 within the main genres you pick; the picker lists the genres you read most first. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ByGenreScreen(onOpen: (Int) -> Unit, onImport: () -> Unit) {
     val graph = LocalContext.current.graph
@@ -54,45 +53,49 @@ fun ByGenreScreen(onOpen: (Int) -> Unit, onImport: () -> Unit) {
     val chosen = if (known == null) pick.genres else pick.genres.filter { it in known }.toSet()
     val recFilter = if (chosen.isEmpty()) null else filter.copy(genres = chosen, matchAll = pick.matchAll)
 
-    Scaffold(topBar = { TopAppBar(title = { Text("By Genre") }) }, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
-        Box(Modifier.padding(padding)) {
+    Scaffold(snackbarHost = { AppSnackbarHost(snackbar) }, contentWindowInsets = WindowInsets.statusBars) { padding ->
+        Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
             // Genres come from the catalogue: without one (or with a damaged one) there's nothing to pick yet.
             if (looked && genres == null) {
                 Column {
+                    ScreenHeader("By Genre", subtitle = SUBTITLE, bottom = 12.dp)
                     if (graph.catalog.exists) CatalogueBroken() else CatalogueMissing()
                 }
                 return@Box
             }
-            RecList(recFilter, snackbar, onOpen, idleText = "Pick one or more genres above. The ones you read most come first.", onImport = onImport) {
-                item(key = "genres") {
-                    Column(Modifier.padding(horizontal = 16.dp)) {
+            RecList(
+                recFilter, snackbar, onOpen, title = "By Genre", layout = RecLayout.ROWS, subtitle = SUBTITLE,
+                idleText = "Pick one or more genres above. The ones you read most come first.", onImport = onImport,
+                countLine = { r -> "Top ${r.items.size} of ${thousands(r.poolSize)} with " + chosen.joinToString(if (pick.matchAll) " and " else " or ") },
+            ) {
+                item(key = "genres", span = { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
                         val g = genres
-                        if (g == null) Text("Loading genres…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (g == null) Text("Loading genres…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             g.forEach { share ->
                                 val on = share.genre in chosen
-                                FilterChip(
-                                    selected = on,
+                                val pct = (share.share * 100).roundToInt()
+                                PillChip(
+                                    share.genre, selected = on, extra = if (pct > 0) "$pct%" else null,
                                     onClick = { graph.prefs.setGenrePick(pick.copy(genres = if (on) chosen - share.genre else chosen + share.genre)) },
-                                    label = { Text(share.genre) },
                                 )
                             }
                         }
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                                listOf(true to "Has all of them", false to "Has any of them").forEachIndexed { i, (all, label) ->
-                                    SegmentedButton(
-                                        selected = pick.matchAll == all,
-                                        onClick = { graph.prefs.setGenrePick(pick.copy(matchAll = all)) },
-                                        shape = SegmentedButtonDefaults.itemShape(i, 2),
-                                    ) { Text(label) }
-                                }
-                            }
-                            if (chosen.isNotEmpty()) TextButton(onClick = { graph.prefs.setGenrePick(GenrePick(matchAll = pick.matchAll)) }) { Text("Clear") }
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SegmentedPills(
+                                listOf("Has all of them", "Has any"), selected = if (pick.matchAll) 0 else 1,
+                                onSelect = { graph.prefs.setGenrePick(pick.copy(matchAll = it == 0)) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (chosen.isNotEmpty()) AppTextButton("Clear", onClick = { graph.prefs.setGenrePick(GenrePick(matchAll = pick.matchAll)) })
                         }
                     }
                 }
-                item(key = "filters") { RecFilterBar(filter) { status, min -> graph.prefs.setRecFilter(status, min) } }
+                item(key = "filters", span = { GridItemSpan(maxLineSpan) }) {
+                    RecFilterBar(filter) { status, min -> graph.prefs.setRecFilter(status, min) }
+                }
             }
         }
     }
