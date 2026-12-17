@@ -29,6 +29,9 @@ class CatalogStore(private val context: Context, private val io: () -> CatalogSy
 
     val exists: Boolean get() = file.exists()
 
+    /** The recommender's quick-start copy of this catalogue (see RecSnapshot); rebuilt after each download. */
+    val snapshotFile: java.io.File get() = java.io.File(file.parentFile, "catalog-rec.bin")
+
     /** Runs [block] on the catalogue, or returns null when none has been downloaded yet. */
     suspend fun <T> read(block: suspend (CatalogDatabase) -> T): T? = lock.withLock {
         if (!file.exists()) return null
@@ -53,7 +56,7 @@ class CatalogStore(private val context: Context, private val io: () -> CatalogSy
                 // Released in finally, right after the new file is renamed into place.
                 closeCatalog = { lock.lock(owner); db?.close(); db = null },
             ).sync(force)
-            if (result is SyncResult.Installed) _version.value++
+            if (result is SyncResult.Installed) { snapshotFile.delete(); _version.value++ }
             result
         } finally {
             if (lock.holdsLock(owner)) lock.unlock(owner)

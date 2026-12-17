@@ -30,6 +30,8 @@ class CatalogWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val ok = result !is SyncResult.Failed
         val message = describe(result)
         graph.prefs.recordCheck(System.currentTimeMillis(), message, ok)
+        // Read the new catalogue now (and save its quick-start snapshot), so the next list doesn't wait for it.
+        if (result is SyncResult.Installed) graph.recs.warmUp()
         // The nightly check tries again later on network trouble; "Refresh now" reports at once.
         if (!manual && result is SyncResult.Failed && result.reason != SyncResult.FailReason.NO_MANIFEST && runAttemptCount < 3) {
             return Result.retry()

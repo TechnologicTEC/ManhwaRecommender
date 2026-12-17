@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.manhwarec.app.data.CatalogScheduler
+import com.manhwarec.app.data.RecStage
 import com.manhwarec.app.data.RecUi
 import com.manhwarec.app.graph
 import com.manhwarec.catalog.CatalogSeries
@@ -129,7 +130,7 @@ fun RecList(
     val rows by graph.library.rows.collectAsStateWithLifecycle()
     val excluded by graph.library.excluded.collectAsStateWithLifecycle()
     val version by graph.catalog.version.collectAsStateWithLifecycle()
-    val preparing by graph.recs.preparing.collectAsStateWithLifecycle()
+    val stage by graph.recs.stage.collectAsStateWithLifecycle()
     var ui by remember(filter) { mutableStateOf(filter?.let { graph.recs.cached(it) }) }
     var busy by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
@@ -156,17 +157,7 @@ fun RecList(
         val current = ui
         when {
             filter == null -> item(key = "idle") { Message(idleText) }
-            current == null -> item(key = "loading") {
-                Column(Modifier.fillMaxWidth().padding(top = 48.dp, start = 32.dp, end = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        if (preparing) "Reading the series catalogue… This takes a few seconds after each download."
-                        else "Finding series for you…",
-                        textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            current == null -> item(key = "loading") { LoadingSteps(stage) }
             current is RecUi.NoCatalogue -> item(key = "nocat") {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("The series catalogue isn't downloaded yet", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
@@ -244,12 +235,31 @@ fun AddFromRecDialog(
         onDone()
         onAdding()
         scope.launch {
-            val outcome = graph.library.addFromRecommendation(series.record, series.muSeriesId, status)
+            // Lists hold shortened records; store the complete one (synopsis, every title) in the library.
+            val record = graph.recs.fullRecord(series.anilistId) ?: series.record
+            val outcome = graph.library.addFromRecommendation(record, series.muSeriesId, status)
             snackbar.showSnackbar(when (outcome) {
                 is AddOutcome.Added -> "Added \"${series.record.displayTitle}\" as ${status.label}"
                 is AddOutcome.AlreadyInLibrary -> "Already in your library"
             })
         }
+    }
+}
+
+/** The first list's progress: which of the three steps is running. */
+@Composable
+private fun LoadingSteps(stage: RecStage?) {
+    Column(Modifier.fillMaxWidth().padding(top = 48.dp, start = 32.dp, end = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (stage == null) CircularProgressIndicator()
+        else LinearProgressIndicator(
+            progress = { (stage.step - 0.5f) / RecStage.STEPS },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            if (stage == null) "Finding series for you…" else "${stage.text}… (step ${stage.step} of ${RecStage.STEPS})",
+            textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

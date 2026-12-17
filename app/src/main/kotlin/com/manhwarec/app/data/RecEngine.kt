@@ -2,10 +2,14 @@ package com.manhwarec.app.data
 
 import android.util.Log
 import com.manhwarec.app.AppGraph
+import com.manhwarec.catalog.LoadedCatalog
+import com.manhwarec.catalog.RecSnapshot
 import com.manhwarec.catalog.SeriesDetail
+import com.manhwarec.catalog.catalogJson
 import com.manhwarec.catalog.loadForRecommendations
 import com.manhwarec.catalog.seriesDetail
 import com.manhwarec.library.LibraryRow
+import com.manhwarec.model.SeriesRecord
 import com.manhwarec.rec.GenreShare
 import com.manhwarec.rec.RecFilter
 import com.manhwarec.rec.RecResult
@@ -14,9 +18,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.io.asSource
+import kotlinx.io.buffered
+import kotlinx.io.readTo
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /** What a recommendation list shows. */
@@ -27,19 +37,33 @@ sealed interface RecUi {
     data class Ready(val result: RecResult, val libraryEmpty: Boolean) : RecUi
 }
 
+/** What the first list is waiting for, so the screen can say so. */
+enum class RecStage(val step: Int, val text: String) {
+    READING(1, "Reading the series catalogue"),
+    BUILDING(2, "Setting up the recommender"),
+    SCORING(3, "Scoring series against your library"),
+    ;
+    companion object { const val STEPS = 3 }
+}
+
 /**
- * Recommendations on the phone. Reading the whole catalogue takes a few seconds, so it's done once
- * per downloaded catalogue and kept; each list after that only re-scores against your library,
- * off the main thread. Results are kept per filter until the library or catalogue changes.
+ * Recommendations on the phone. The catalogue is read once per download and kept; each list after
+ * that only re-scores against your library, off the main thread. Results are kept per filter until the
+ * library or catalogue changes.
+ *
+ * Reading the full catalogue means decoding ~6,000 JSON records (seconds on a phone), so the first
+ * time after a download it is read once and saved as a small [RecSnapshot] file; every later start
+ * reads that instead. A download prepares the snapshot straight away (see [CatalogWorker]).
  */
 class RecEngine(private val graph: AppGraph) {
     private val sessionLock = Mutex()
+    private val scoreLock = Mutex()
     private var session: RecSession? = null
     private var sessionVersion = -1
 
-    private val _preparing = MutableStateFlow(false)
-    /** True while the catalogue is being read (the slow part), so screens can say so. */
-    val preparing: StateFlow<Boolean> = _preparing
+    private val _stage = MutableStateFlow<RecStage?>(null)
+    /** What's being worked on right now, or null when idle. */
+    val stage: StateFlow<RecStage?> = _stage
 
     /** What a result was computed from; a different library, exclusion list or catalogue means recompute. */
     private data class Inputs(val rows: List<LibraryRow>?, val excluded: Set<Int>?, val version: Int)
@@ -57,12 +81,21 @@ class RecEngine(private val graph: AppGraph) {
     fun reasonsFor(anilistId: Int): List<String>? = reasons[anilistId]
 
     suspend fun recommend(filter: RecFilter, limit: Int = 20): RecUi {
+        results[filter]?.let { (i, ui) -> if (i == inputs()) return ui }
+        // One list at a time: a second request for the same list (start-up and the screen) waits and reuses it.
+        return scoreLock.withLock { computeLocked(filter, limit) }
+    }
+
+    private suspend fun computeLocked(filter: RecFilter, limit: Int): RecUi {
         val inputs = inputs()
         results[filter]?.let { (i, ui) -> if (i == inputs) return ui }
         val ui = try {
             val s = session() ?: return RecUi.NoCatalogue
             val t0 = System.currentTimeMillis()
-            val result = withContext(Dispatchers.Default) { s.recommend(graph.userDb, filter, limit) }
+            _stage.value = RecStage.SCORING
+            val result = try {
+                withContext(Dispatchers.Default) { s.recommend(graph.userDb, filter, limit) }
+            } finally { _stage.compareAndSet(RecStage.SCORING, null) }
             Log.i(AppGraph.TAG, "Scored ${result.poolSize} series in ${System.currentTimeMillis() - t0} ms")
             RecUi.Ready(result, libraryEmpty = inputs.rows.isNullOrEmpty())
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -92,9 +125,26 @@ class RecEngine(private val graph: AppGraph) {
         Log.w(AppGraph.TAG, "Couldn't read series $anilistId", e); null
     }
 
-    /** Reads the catalogue ahead of the first list (called when the app starts). */
+    /**
+     * A series' complete record from the catalogue file. Lists hold shortened records (no synopsis),
+     * so this is what gets stored when a recommendation is added to the library.
+     */
+    suspend fun fullRecord(anilistId: Int): SeriesRecord? = try {
+        withContext(Dispatchers.IO) {
+            graph.catalog.read { db -> db.catalog().seriesByIds(listOf(anilistId)).firstOrNull() }
+                ?.let { catalogJson.decodeFromString(SeriesRecord.serializer(), it.recordJson) }
+        }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+
+    /** Reads the catalogue ahead of the first list (when the app starts, and right after a download). */
     suspend fun warmUp() {
-        try { session() } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(AppGraph.TAG, "Warm-up failed", e) }
+        try {
+            session() ?: return
+            // Work out the For You list too, once the library is loaded, so it's ready when the screen asks.
+            graph.library.rows.first { it != null }
+            graph.library.excluded.first { it != null }
+            recommend(graph.prefs.recFilter.value)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(AppGraph.TAG, "Warm-up failed", e) }
     }
 
     /** Display titles for a few series, from the catalogue file. */
@@ -104,22 +154,52 @@ class RecEngine(private val graph: AppGraph) {
         }
     } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyMap() }
 
-    /** Reads the catalogue once per download. Null when none has been downloaded. */
+    /** Reads the catalogue (from the snapshot when there is one) once per download. Null when none has been downloaded. */
     private suspend fun session(): RecSession? = sessionLock.withLock {
         val v = graph.catalog.version.value
         session?.let { if (sessionVersion == v) return it }
         session = null // let the old one go before reading the new one
-        _preparing.value = true
+        _stage.value = RecStage.READING
         try {
             val t0 = System.currentTimeMillis()
-            val loaded = withContext(Dispatchers.IO) { graph.catalog.read { it.loadForRecommendations() } } ?: return null
+            val builtAt = withContext(Dispatchers.IO) {
+                graph.catalog.read { db -> db.catalog().meta().firstOrNull { it.key == "built_at" }?.value.orEmpty() }
+            } ?: return null
+            val snapshot = withContext(Dispatchers.IO) { readSnapshot(builtAt) }
+            val loaded = snapshot ?: withContext(Dispatchers.IO) { graph.catalog.read { it.loadForRecommendations() } } ?: return null
             val t1 = System.currentTimeMillis()
+            _stage.value = RecStage.BUILDING
             val s = withContext(Dispatchers.Default) { RecSession(loaded) }
-            Log.i(AppGraph.TAG, "Catalogue read in ${t1 - t0} ms, recommender built in ${System.currentTimeMillis() - t1} ms (${loaded.series.size} series)")
+            Log.i(AppGraph.TAG, "Catalogue read in ${t1 - t0} ms (${if (snapshot != null) "snapshot" else "full catalogue"}), " +
+                "recommender built in ${System.currentTimeMillis() - t1} ms (${loaded.series.size} series)")
+            if (snapshot == null) graph.appScope.launch(Dispatchers.IO) { writeSnapshot(loaded) }
             session = s; sessionVersion = v
             s
         } finally {
-            _preparing.value = false
+            _stage.value = null
+        }
+    }
+
+    private val snapshotFile: File get() = graph.catalog.snapshotFile
+
+    /** The snapshot for this catalogue build, or null (missing, damaged, or from another build). */
+    private fun readSnapshot(builtAt: String): LoadedCatalog? = try {
+        if (!snapshotFile.exists()) null
+        else snapshotFile.inputStream().asSource().buffered().use { RecSnapshot.read(it, builtAt) }
+    } catch (e: Exception) {
+        Log.w(AppGraph.TAG, "Snapshot unreadable; reading the catalogue instead", e); null
+    }
+
+    private fun writeSnapshot(loaded: LoadedCatalog) {
+        try {
+            val t0 = System.currentTimeMillis()
+            val buffer = RecSnapshot.write(loaded)
+            val tmp = File(snapshotFile.path + ".tmp")
+            tmp.outputStream().use { buffer.readTo(it) }
+            if (!tmp.renameTo(snapshotFile)) { snapshotFile.delete(); tmp.renameTo(snapshotFile) }
+            Log.i(AppGraph.TAG, "Saved recommender snapshot (${snapshotFile.length() / 1024} KB) in ${System.currentTimeMillis() - t0} ms")
+        } catch (e: Exception) {
+            Log.w(AppGraph.TAG, "Couldn't save the recommender snapshot", e)
         }
     }
 }
