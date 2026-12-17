@@ -5,7 +5,7 @@ A personal Android app that recommends Korean manhwa I haven't read yet, based o
 - [Plan](docs/plan.md)
 - [Architecture](docs/architecture.md)
 
-Status: Phases 1–2 built (command-line recommender + nightly catalogue on GitHub Actions). Android app comes in Phase 3.
+Status: Phases 1–3 built (command-line recommender, nightly catalogue on GitHub Actions, Android app with your library). Recommendation screens on the phone come in Phase 4.
 
 ## Command line
 
@@ -50,3 +50,22 @@ The run fails (and GitHub emails you) only if AniList fails or the history can't
 **If the history file is ever damaged:** download the newest `history-YYYY-Www.db.gz` from the `history` release, upload it there as `history.db.gz` (replacing the broken one), and re-run the workflow. Days after that copy are lost; everything else continues.
 
 Run it locally (writes to `data/server/`, never `data/local/`): `.\mr.cmd refresh --publish-dir out`.
+
+## Android app (Phase 3)
+
+Build the app (needs the Android SDK; Gradle finds it through `ANDROID_HOME` or a git-ignored `local.properties` with `sdk.dir=...`):
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+```
+
+The file is `app\build\outputs\apk\debug\app-debug.apk`. Copy it to the phone and open it (Android asks you to allow installing from that app once), or with the phone plugged in and USB debugging on: `adb install -r app\build\outputs\apk\debug\app-debug.apk`.
+
+What it does so far:
+
+- **Library**: every series with its status, chapters read and your 1–10 rating. Filter by status or rating, sort by recently updated, title or rating. Tap a series to change anything or remove it (a removed series is never added back by an import; Settings lists them with **Allow again**). **Add** searches every known title of a series (English, romanised, Korean, MangaUpdates names), then AniList for anything not in the catalogue.
+- **Rate finished** (the star at the top of Library): your Completed series without a rating, one card at a time. Tap 1–10, or swipe the card away to skip it.
+- **Import**: pick your MangaFire CSV. Same rules as `mr import`: new series are added, chapters only go up, statuses and ratings you set are never changed. Rows it can't match with confidence wait in a review list where you pick the series or leave it out. It looks every series up online, so a large export takes a few minutes; the screen stays on meanwhile.
+- **Settings**: when the catalogue was built and last checked, **Refresh data now**, and **Export / Import library** as a JSON file. Importing a saved copy follows the same rules as a re-import.
+
+Where things live on the phone: your library is `user.db`, the only file included in Android's automatic backup to your Google account. The catalogue (`catalog.db`, about 27 MB) is downloaded on first start and then checked each night on Wi-Fi when the battery isn't low; it only downloads when the nightly build changed and its format matches the app, and it is checked against its published checksum before it replaces the old one.

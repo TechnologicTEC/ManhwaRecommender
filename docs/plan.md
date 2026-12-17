@@ -214,7 +214,8 @@ MangaUpdates tiers (built in Phase 2): **daily** = AniList status RELEASING, sta
 
 **Phase 2 — nightly pipeline** (built): `cli refresh` on GitHub Actions cron; snapshots in `history.db`; deltas/trends; publish `catalog.db.gz`; source-health reporting; `cli sync` downloads the published catalogue for the PC.
 
-**Phase 3 — Android app, data + library first**: app shell, Room `user.db`, catalogue download (WorkManager + Refresh now), Import screen with review list, **My Library** (add via search on any title, edit status/chapters/rating, remove, filter/sort by status/rating/recently updated), **Rate Finished** flow, JSON export/backup. Re-import merge rules on device.
+**Phase 3 — Android app, data + library first** (built): app shell, Room `user.db`, catalogue download (WorkManager + Refresh now), Import screen with review list, **My Library** (add via search on any title, edit status/chapters/rating, remove, filter/sort by status/rating/recently updated), **Rate Finished** flow, JSON export/backup. Re-import merge rules on device.
+  As built: the download/skip/verify/swap logic is shared with `mr sync` (`CatalogSyncer` in `:shared`); Android's `DatabaseFactory` keeps `user.db` in a single-file journal so Auto Backup copies a complete file; JSON restore adds missing series exactly as saved and treats existing ones like a re-import; in-app search only fuzzy-compares titles sharing a word start with the query.
 
 **Phase 4 — recommendation screens**: For You, By Genre (ordered picker), filters, reasons, Not interested / Add to library (pick status), Series Detail with popularity trend chart.
 
