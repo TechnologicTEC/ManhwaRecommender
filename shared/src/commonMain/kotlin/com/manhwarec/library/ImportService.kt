@@ -16,6 +16,8 @@ import com.manhwarec.model.SeriesKey
 import com.manhwarec.model.SeriesRecord
 import com.manhwarec.resolve.IdResolver
 import com.manhwarec.resolve.Resolution
+import com.manhwarec.resolve.ResolvedRow
+import com.manhwarec.resolve.ResolvedVia
 import com.manhwarec.resolve.ReviewCandidate
 import com.manhwarec.resolve.ReviewReason
 import com.manhwarec.resolve.RowLinks
@@ -48,13 +50,33 @@ class ImportService(private val db: UserDatabase, private val log: (String) -> U
         val resolved = resolver.resolve(rows)
         val tombstones = lib.tombstones().map { it.seriesKey }.toSet()
         val openReview = imports.openReview()
+        val answered = imports.answered()
         // Rows you left out at an earlier review, with the reasons they were asked about then.
-        val leftOutRows = imports.leftOut().groupBy({ RowIdentity.of(decodeRow(it.rawJson)) }, { it.reason })
+        val leftOutRows = answered.filter { it.dismissed }.groupBy({ RowIdentity.of(decodeRow(it.rawJson)) }, { it.reason })
+        // Rows you kept as MangaUpdates-only at an earlier review ("mu:<id>"). Picks of AniList series are
+        // remembered by the resolver instead (manualChoices), since they resolve to a full AniList record.
+        val keptMuOnly = answered.filter { !it.dismissed && SeriesKey.mangaUpdatesIdOf(it.resolvedSeriesKey ?: "") != null }
+            .associate { RowIdentity.of(decodeRow(it.rawJson)) to it.resolvedSeriesKey!! }
 
         var added = 0; var raised = 0; var unchanged = 0; var skipped = 0; var review = 0; var leftOut = 0
         val via = mutableMapOf<String, Int>()
         val reviewLines = mutableListOf<String>(); val raisedLines = mutableListOf<String>()
         val rowLog = mutableListOf<ImportRowEntity>()
+
+        /** Saves a merge result, counts it and returns its log label. */
+        suspend fun record(outcome: MergeOutcome, title: String): String = when (outcome) {
+            is MergeOutcome.Added -> { lib.upsert(outcome.entry); added++; "added" }
+            is MergeOutcome.Raised -> {
+                lib.upsert(outcome.entry); raised++
+                raisedLines += "$title: ${outcome.from} → ${outcome.to}"; "raised"
+            }
+            MergeOutcome.Unchanged -> { unchanged++; "unchanged" }
+            MergeOutcome.SkippedRemoved -> { skipped++; "skipped_removed" }
+        }
+
+        /** Status for merging: the row's own, else the library entry's (re-imports never change it). Null = removed or new. */
+        suspend fun statusFor(r: ResolvedRow, key: String): LibraryStatus? =
+            r.status ?: lib.get(key)?.let { e -> LibraryStatus.entries.firstOrNull { it.name == e.status } }
 
         for (r in resolved) {
             val rawJson = catalogJson.encodeToString(CsvRow.serializer(), r.row)
@@ -65,6 +87,19 @@ class ImportService(private val db: UserDatabase, private val log: (String) -> U
                 leftOut++
                 rowLog += ImportRowEntity(runId = runId, line = r.row.line, rawJson = rawJson, outcome = "left_out", seriesKey = null, message = null)
                 continue
+            }
+            // You kept this row as MangaUpdates-only before and it still has no AniList match: merge it into that entry.
+            val muKey = keptMuOnly[RowIdentity.of(r.row)]
+            if (muKey != null && r.resolution is Resolution.NeedsReview) {
+                val status = statusFor(r, muKey)
+                if (status != null || muKey in tombstones) {
+                    val outcome = if (status == null) MergeOutcome.SkippedRemoved else LibraryMerger.merge(lib.get(muKey), muKey in tombstones,
+                        muKey, null, r.links.mu ?: SeriesKey.mangaUpdatesIdOf(muKey), status, r.row.chapters, now)
+                    val label = record(outcome, r.row.title)
+                    via[ResolvedVia.MANUAL.label] = (via[ResolvedVia.MANUAL.label] ?: 0) + 1
+                    rowLog += ImportRowEntity(runId = runId, line = r.row.line, rawJson = rawJson, outcome = label, seriesKey = muKey, message = null)
+                    continue
+                }
             }
             // A row asked about only for its MangaFire status needs no answer when the series is already in
             // your library (or you removed it): re-imports never change status, so it merges like any other.
@@ -77,20 +112,11 @@ class ImportService(private val db: UserDatabase, private val log: (String) -> U
                 is Resolution.Resolved -> {
                     val rec = res.record
                     val key = SeriesKey.anilist(rec.anilistId)
-                    val existing = lib.get(key)
                     // Status only matters for a new entry; without one this row is a series you removed.
-                    val status = r.status ?: existing?.let { e -> LibraryStatus.entries.firstOrNull { it.name == e.status } }
+                    val status = statusFor(r, key)
                     val outcome = if (status == null) MergeOutcome.SkippedRemoved
-                        else LibraryMerger.merge(existing, key in tombstones, key, rec.anilistId, r.links.mu, status, r.row.chapters, now)
-                    val label = when (outcome) {
-                        is MergeOutcome.Added -> { lib.upsert(outcome.entry); added++; "added" }
-                        is MergeOutcome.Raised -> {
-                            lib.upsert(outcome.entry); raised++
-                            raisedLines += "${rec.displayTitle}: ${outcome.from} → ${outcome.to}"; "raised"
-                        }
-                        MergeOutcome.Unchanged -> { unchanged++; "unchanged" }
-                        MergeOutcome.SkippedRemoved -> { skipped++; "skipped_removed" }
-                    }
+                        else LibraryMerger.merge(lib.get(key), key in tombstones, key, rec.anilistId, r.links.mu, status, r.row.chapters, now)
+                    val label = record(outcome, rec.displayTitle)
                     if (outcome !is MergeOutcome.SkippedRemoved) {
                         storeSeries(key, rec, r.mu, r.row.title, r.links.mal, r.links.mu, r.links.muSlug, res.via.label, res.confidence, now)
                     }

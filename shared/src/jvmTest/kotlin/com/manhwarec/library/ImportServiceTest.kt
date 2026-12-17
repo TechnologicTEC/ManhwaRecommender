@@ -123,4 +123,23 @@ class ImportServiceTest {
         assertEquals(1, report.review)
         assertEquals("UNKNOWN_STATUS", reviews.open().single().reason)
     }
+
+    @Test fun aRowYouKeptAsMangaUpdatesOnlyIsNotAskedAboutAgain() = runTest {
+        val hunter = row(2, "Lonely Hunter", null, 4)
+        assertEquals(1, import(hunter).review)
+        reviews.apply(reviews.open().single(), ReviewChoice.KeepMangaUpdatesOnly(555))
+
+        val same = import(hunter)
+        assertEquals(0, same.review)
+        assertEquals(1, same.unchanged)
+        assertEquals(emptyList(), reviews.open())
+
+        val more = import(hunter.copy(chapters = 8, folder = "Favourite"))
+        assertEquals(0, more.review)
+        assertEquals(1, more.raised)
+        val entry = db.library().get("mu:555")!!
+        assertEquals(8, entry.chaptersRead)
+        assertEquals("READING", entry.status)
+        assertEquals(1, db.library().all().size)
+    }
 }
