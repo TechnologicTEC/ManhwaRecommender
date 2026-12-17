@@ -8,6 +8,8 @@ import com.manhwarec.app.data.LibraryRepository
 import com.manhwarec.app.data.Prefs
 import com.manhwarec.app.data.RecEngine
 import com.manhwarec.app.data.SeriesSearch
+import com.manhwarec.app.data.Tuner
+import com.manhwarec.app.data.WeightsStore
 import com.manhwarec.catalog.JavaCatalogSyncIo
 import com.manhwarec.db.DatabaseFactory
 import com.manhwarec.library.ReviewService
@@ -40,6 +42,8 @@ class AppGraph(context: Context) {
     val search by lazy { SeriesSearch(this) }
     val imports by lazy { ImportManager(this) }
     val recs by lazy { RecEngine(this) }
+    val weights = WeightsStore(this.context)
+    val tuner by lazy { Tuner(this, appScope) }
     val review by lazy {
         ReviewService(userDb, { id -> anilist.byIds(listOf(id)).firstOrNull() }, { mangaUpdates.series(it) })
     }

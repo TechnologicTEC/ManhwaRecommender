@@ -131,6 +131,7 @@ fun RecList(
     val excluded by graph.library.excluded.collectAsStateWithLifecycle()
     val version by graph.catalog.version.collectAsStateWithLifecycle()
     val stage by graph.recs.stage.collectAsStateWithLifecycle()
+    val weights by graph.weights.current.collectAsStateWithLifecycle()
     var ui by remember(filter) { mutableStateOf(filter?.let { graph.recs.cached(it) }) }
     var busy by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
@@ -138,7 +139,7 @@ fun RecList(
     var hidden by remember { mutableStateOf(setOf<Int>()) }
     var adding by remember { mutableStateOf<Recommendation?>(null) }
 
-    LaunchedEffect(filter, rows, excluded, version, retry) {
+    LaunchedEffect(filter, rows, excluded, version, weights, retry) {
         if (filter == null || rows == null || excluded == null) return@LaunchedEffect
         busy = true
         try {

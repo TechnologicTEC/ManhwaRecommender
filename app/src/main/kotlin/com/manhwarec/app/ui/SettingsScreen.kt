@@ -122,6 +122,7 @@ fun SettingsScreen() {
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            WeightsCard(info?.historyDays, snackbar)
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Text("Backup", style = MaterialTheme.typography.titleMedium)

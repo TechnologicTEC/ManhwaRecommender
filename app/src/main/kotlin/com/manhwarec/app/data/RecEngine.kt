@@ -11,6 +11,7 @@ import com.manhwarec.catalog.seriesDetail
 import com.manhwarec.library.LibraryRow
 import com.manhwarec.model.SeriesRecord
 import com.manhwarec.rec.GenreShare
+import com.manhwarec.rec.RecConfig
 import com.manhwarec.rec.RecFilter
 import com.manhwarec.rec.RecResult
 import com.manhwarec.rec.RecSession
@@ -59,20 +60,23 @@ class RecEngine(private val graph: AppGraph) {
     private val sessionLock = Mutex()
     private val scoreLock = Mutex()
     private var session: RecSession? = null
-    private var sessionVersion = -1
+    /** Catalogue version and settings the session was built with. */
+    private var sessionKey: Pair<Int, RecConfig>? = null
+    private var loaded: LoadedCatalog? = null
+    private var loadedVersion = -1
 
     private val _stage = MutableStateFlow<RecStage?>(null)
     /** What's being worked on right now, or null when idle. */
     val stage: StateFlow<RecStage?> = _stage
 
     /** What a result was computed from; a different library, exclusion list or catalogue means recompute. */
-    private data class Inputs(val rows: List<LibraryRow>?, val excluded: Set<Int>?, val version: Int)
+    private data class Inputs(val rows: List<LibraryRow>?, val excluded: Set<Int>?, val version: Int, val cfg: RecConfig)
 
     private val results = ConcurrentHashMap<RecFilter, Pair<Inputs, RecUi>>()
     private var genres: Pair<Inputs, List<GenreShare>>? = null
     private val reasons = ConcurrentHashMap<Int, List<String>>()
 
-    private fun inputs() = Inputs(graph.library.rows.value, graph.library.excluded.value, graph.catalog.version.value)
+    private fun inputs() = Inputs(graph.library.rows.value, graph.library.excluded.value, graph.catalog.version.value, graph.weights.current.value.config)
 
     /** The last list for this filter, even if it's about to be recomputed, so a screen never starts blank. */
     fun cached(filter: RecFilter): RecUi? = results[filter]?.second
@@ -154,30 +158,47 @@ class RecEngine(private val graph: AppGraph) {
         }
     } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyMap() }
 
-    /** Reads the catalogue (from the snapshot when there is one) once per download. Null when none has been downloaded. */
+    /** The catalogue as the recommender sees it (for tuning). Null when none has been downloaded. */
+    suspend fun loadedCatalog(): LoadedCatalog? = sessionLock.withLock {
+        try { loadedLocked(graph.catalog.version.value) } finally { _stage.value = null }
+    }
+
+    /**
+     * The recommender for the current catalogue and weights. The catalogue is read once per download;
+     * new weights only rebuild the recommender. Null when no catalogue has been downloaded.
+     */
     private suspend fun session(): RecSession? = sessionLock.withLock {
-        val v = graph.catalog.version.value
-        session?.let { if (sessionVersion == v) return it }
-        session = null // let the old one go before reading the new one
-        _stage.value = RecStage.READING
+        val key = graph.catalog.version.value to graph.weights.current.value.config
+        session?.let { if (sessionKey == key) return it }
+        session = null // let the old one go before building the new one
         try {
-            val t0 = System.currentTimeMillis()
-            val builtAt = withContext(Dispatchers.IO) {
-                graph.catalog.read { db -> db.catalog().meta().firstOrNull { it.key == "built_at" }?.value.orEmpty() }
-            } ?: return null
-            val snapshot = withContext(Dispatchers.IO) { readSnapshot(builtAt) }
-            val loaded = snapshot ?: withContext(Dispatchers.IO) { graph.catalog.read { it.loadForRecommendations() } } ?: return null
+            val cat = loadedLocked(key.first) ?: return null
             val t1 = System.currentTimeMillis()
             _stage.value = RecStage.BUILDING
-            val s = withContext(Dispatchers.Default) { RecSession(loaded) }
-            Log.i(AppGraph.TAG, "Catalogue read in ${t1 - t0} ms (${if (snapshot != null) "snapshot" else "full catalogue"}), " +
-                "recommender built in ${System.currentTimeMillis() - t1} ms (${loaded.series.size} series)")
-            if (snapshot == null) graph.appScope.launch(Dispatchers.IO) { writeSnapshot(loaded) }
-            session = s; sessionVersion = v
+            val s = withContext(Dispatchers.Default) { RecSession(cat, key.second) }
+            Log.i(AppGraph.TAG, "Recommender built in ${System.currentTimeMillis() - t1} ms (${cat.series.size} series)")
+            session = s; sessionKey = key
             s
         } finally {
             _stage.value = null
         }
+    }
+
+    /** Reads the catalogue (from the snapshot when there is one) once per download. Call with [sessionLock] held. */
+    private suspend fun loadedLocked(version: Int): LoadedCatalog? {
+        loaded?.let { if (loadedVersion == version) return it }
+        loaded = null
+        _stage.value = RecStage.READING
+        val t0 = System.currentTimeMillis()
+        val builtAt = withContext(Dispatchers.IO) {
+            graph.catalog.read { db -> db.catalog().meta().firstOrNull { it.key == "built_at" }?.value.orEmpty() }
+        } ?: return null
+        val snapshot = withContext(Dispatchers.IO) { readSnapshot(builtAt) }
+        val cat = snapshot ?: withContext(Dispatchers.IO) { graph.catalog.read { it.loadForRecommendations() } } ?: return null
+        Log.i(AppGraph.TAG, "Catalogue read in ${System.currentTimeMillis() - t0} ms (${if (snapshot != null) "snapshot" else "full catalogue"})")
+        if (snapshot == null) graph.appScope.launch(Dispatchers.IO) { writeSnapshot(cat) }
+        loaded = cat; loadedVersion = version
+        return cat
     }
 
     private val snapshotFile: File get() = graph.catalog.snapshotFile
