@@ -5,7 +5,10 @@ import com.manhwarec.catalog.catalogJson
 import com.manhwarec.matching.TitleIndex
 import com.manhwarec.model.SeriesKey
 import com.manhwarec.model.SeriesRecord
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** A series found by search, ready to add. */
@@ -18,12 +21,24 @@ data class SearchHit(val record: SeriesRecord, val muSeriesId: Long?, val fromCa
 class SeriesSearch(private val graph: AppGraph) {
     private var index: TitleIndex? = null
     private var indexVersion = -1
+    private val indexLock = Mutex()
+
+    /** Builds the title index ahead of the first search (a few seconds on a phone, once per catalogue). */
+    suspend fun warmUp() { withContext(Dispatchers.Default) { safely { index() } } }
 
     suspend fun catalogue(query: String, limit: Int = 20): List<SearchHit> = withContext(Dispatchers.Default) {
-        val idx = index() ?: return@withContext emptyList()
+        safely { search(query, limit) }.orEmpty()
+    }
+
+    /** An unreadable catalogue means no catalogue results, not a crash; Refresh data now replaces it. */
+    private suspend fun <T> safely(block: suspend () -> T): T? =
+        try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+
+    private suspend fun search(query: String, limit: Int): List<SearchHit> {
+        val idx = index() ?: return emptyList()
         val ids = idx.search(query, limit).mapNotNull(SeriesKey::anilistIdOf)
-        if (ids.isEmpty()) return@withContext emptyList()
-        graph.catalog.read { db ->
+        if (ids.isEmpty()) return emptyList()
+        return graph.catalog.read { db ->
             val dao = db.catalog()
             val records = dao.seriesByIds(ids).associate { it.anilistId to catalogJson.decodeFromString(SeriesRecord.serializer(), it.recordJson) }
             val mu = dao.xrefsByIds(ids).associate { it.anilistId to it.muSeriesId }
@@ -34,7 +49,7 @@ class SeriesSearch(private val graph: AppGraph) {
     suspend fun anilist(query: String, limit: Int = 15): List<SearchHit> =
         graph.anilist.search(query, limit).filter { it.format != "NOVEL" }.map { SearchHit(it, null, fromCatalogue = false) }
 
-    private suspend fun index(): TitleIndex? {
+    private suspend fun index(): TitleIndex? = indexLock.withLock {
         val v = graph.catalog.version.value
         index?.takeIf { indexVersion == v }?.let { return it }
         val built = graph.catalog.read { db ->
@@ -42,7 +57,8 @@ class SeriesSearch(private val graph: AppGraph) {
             val titles = dao.titles().groupBy({ it.anilistId }, { it.title })
             TitleIndex(dao.heads().associate { h -> SeriesKey.anilist(h.anilistId) to listOf(h.displayTitle) + titles[h.anilistId].orEmpty() })
         }
+        built?.warmUp()
         index = built; indexVersion = v
-        return built
+        built
     }
 }

@@ -224,7 +224,7 @@ private fun ReviewCard(item: ReviewItemEntity, enabled: Boolean, onChoice: (Revi
                     Column(Modifier.weight(1f)) {
                         Text(c.title, style = MaterialTheme.typography.bodyLarge)
                         val bits = listOfNotNull(
-                            c.anilistId?.let { "AniList $it" } ?: c.muSeriesId?.let { "MangaUpdates only" },
+                            c.anilistId?.let { "AniList $it" } ?: if (c.note.isEmpty()) "MangaUpdates only" else null,
                             c.score.takeIf { it > 0 }?.let { "match ${(it * 100).toInt()}%" },
                             c.note.ifEmpty { null },
                         )

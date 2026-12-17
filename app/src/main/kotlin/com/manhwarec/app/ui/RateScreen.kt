@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -91,7 +92,7 @@ fun RateScreen(onBack: () -> Unit) {
             listOf(1..5, 6..10).forEach { range ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                     range.forEach { n ->
-                        FilledTonalButton(onClick = { rated = rated + current.key; scope.launch { graph.library.setRating(current.key, n) } }, modifier = Modifier.size(56.dp)) {
+                        FilledTonalButton(onClick = { rated = rated + current.key; scope.launch { graph.library.setRating(current.key, n) } }, modifier = Modifier.size(56.dp), contentPadding = PaddingValues(0.dp)) {
                             Text("$n")
                         }
                     }

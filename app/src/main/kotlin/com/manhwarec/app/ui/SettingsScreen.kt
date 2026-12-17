@@ -94,7 +94,8 @@ fun SettingsScreen() {
                     Text("Series catalogue", style = MaterialTheme.typography.titleMedium)
                     val i = info
                     Text(
-                        if (i == null) "Not downloaded yet."
+                        if (i == null && graph.catalog.exists) "The downloaded catalogue can't be read. Refresh data now replaces it."
+                        else if (i == null) "Not downloaded yet."
                         else "${i.seriesCount} series, built ${i.builtAt?.let(CatalogWorker::dateTime) ?: "?"}" +
                             (i.historyDays?.let { " · $it day(s) of history" } ?: ""),
                         style = MaterialTheme.typography.bodyMedium,

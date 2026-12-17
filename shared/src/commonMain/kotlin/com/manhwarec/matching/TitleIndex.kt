@@ -23,12 +23,34 @@ class TitleIndex(entries: Map<String, List<String>>) {
             .toList()
     }
 
-    /** In-app search: any stored title containing the query (normalised), then fuzzy matches. */
+    /** Series keys by the first three letters of each word in their titles, so search compares only likely titles. */
+    private val byWordStart: Map<String, Set<String>> by lazy {
+        val m = HashMap<String, MutableSet<String>>()
+        normalized.forEach { (key, titles) ->
+            titles.forEach { t -> t.split(' ').forEach { w -> if (w.length >= 2) m.getOrPut(w.take(3)) { HashSet() }.add(key) } }
+        }
+        m
+    }
+
+    /** Builds the lookup tables now (they're otherwise built on the first search). */
+    fun warmUp() { byWordStart.size }
+
+    /**
+     * In-app search: any stored title containing the query (normalised), shortest first; then, to
+     * forgive typos, fuzzy matches among titles that share the start of a word with the query.
+     */
     fun search(query: String, limit: Int = 20): List<String> {
         val q = normalizeTitle(query)
         if (q.isEmpty()) return emptyList()
-        val contains = normalized.filter { (_, ts) -> ts.any { q in it } }.keys
-        val fuzzy = candidates(listOf(query), limit, 0.75).map { it.key }
-        return (contains.sortedBy { display[it]?.length ?: 0 } + fuzzy).distinct().take(limit)
+        val contains = normalized.filter { (_, ts) -> ts.any { q in it } }.keys.sortedBy { display[it]?.length ?: 0 }
+        if (contains.size >= limit) return contains.take(limit)
+        val pool = q.split(' ').filter { it.length >= 2 }.flatMap { byWordStart[it.take(3)].orEmpty() }.toSet() - contains.toSet()
+        val fuzzy = pool.asSequence()
+            .map { key -> key to (normalized.getValue(key).maxOfOrNull { normalizedSimilarity(q, it) } ?: 0.0) }
+            .filter { it.second >= 0.75 }
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .toList()
+        return (contains + fuzzy).take(limit)
     }
 }

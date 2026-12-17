@@ -70,7 +70,9 @@ fun AddScreen(onBack: () -> Unit) {
     var adding by remember { mutableStateOf<SearchHit?>(null) }
     val focus = remember { FocusRequester() }
 
+    var preparing by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { graph.search.warmUp(); preparing = false }
     LaunchedEffect(query) {
         if (query.trim().length < 2) { local = emptyList(); return@LaunchedEffect }
         delay(250)
@@ -109,7 +111,10 @@ fun AddScreen(onBack: () -> Unit) {
                 keyboardActions = KeyboardActions(onSearch = { searchOnline() }),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(focus),
             )
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+            if (busy || (preparing && query.trim().length >= 2)) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                if (preparing) Text("Preparing search…", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+            }
             val onlineExtra = online.orEmpty().filter { o -> local.none { it.record.anilistId == o.record.anilistId } }
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                 if (query.trim().length >= 2 && local.isEmpty() && !graph.catalog.exists) item {
