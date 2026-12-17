@@ -32,3 +32,6 @@ Thumbs.db
 
 # Local working data (library, catalogue, caches)
 data/local/
+# Nightly job's working folder and upload staging (public data, but published as release assets, not committed)
+data/server/
+out/

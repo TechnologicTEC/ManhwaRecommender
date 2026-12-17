@@ -53,6 +53,7 @@ data class BuildReport(
     /** Series whose MangaUpdates / MangaDex numbers were carried forward from an earlier day. */
     val carriedMu: Int = 0,
     val carriedMd: Int = 0,
+    /** Series with a 7- or 30-day change. */
     val deltaCount: Int = 0,
     val trendCount: Int = 0,
     /** Days in history, including today (0 without history). */
@@ -72,8 +73,8 @@ class CatalogueBuilder(
     private val mangadex: MdLinkSource?,
     private val statsSources: List<StatsSource>,
     private val db: CatalogDatabase,
-    private val log: (String) -> Unit = {},
     private val history: HistoryDatabase? = null,
+    private val log: (String) -> Unit = {},
 ) {
     suspend fun build(opts: BuildOptions = BuildOptions()): BuildReport {
         val today = opts.today ?: Day.today()
@@ -180,7 +181,7 @@ class CatalogueBuilder(
             val points = hist.points(Day.iso(Derived.windowStart(today)), date)
             derived = Derived.compute(points, today, snapshot)
             historyDays = hist.dates().size
-            log("History: $historyDays day(s); ${derived.deltas.size} series with changes, ${derived.trends.size} trend rows; " +
+            log("History: $historyDays day(s); ${derived.withChanges} series with 7/30-day changes, ${derived.trends.size} trend rows; " +
                 "carried forward MangaUpdates $carriedMu, MangaDex $carriedMd")
         }
 
@@ -232,7 +233,7 @@ class CatalogueBuilder(
             muPlan = muPlan,
             carriedMu = carriedMu,
             carriedMd = carriedMd,
-            deltaCount = derived.deltas.size,
+            deltaCount = derived.withChanges,
             trendCount = derived.trends.size,
             historyDays = historyDays,
         )

@@ -38,8 +38,13 @@ import java.security.MessageDigest
 abstract class MrCommand(name: String, private val helpText: String) : CliktCommand(name) {
     override fun help(context: Context) = helpText
     abstract suspend fun AppContext.body()
+    /** Where the databases live; data/local unless a command says otherwise. */
+    open fun dataDir(root: File): File = File(root, "data/local")
+    /** Whether a failing source may be answered from expired cached responses. */
+    open val staleFallback: Boolean = true
     override fun run() {
-        AppContext(AppContext.findRoot()) { echo(it) }.use { ctx -> runBlocking { ctx.body() } }
+        val root = AppContext.findRoot()
+        AppContext(root, { echo(it) }, dataDir(root), staleFallback).use { ctx -> runBlocking { ctx.body() } }
     }
 }
 
@@ -71,7 +76,7 @@ class ImportCmd : MrCommand("import", "Import a MangaFire CSV export (default: t
             echo("Needs your review (run: mr review):")
             report.reviewLines.forEach { echo("  - $it") }
         }
-        if (catalog.series.isEmpty()) echo("\nNext: mr fetch  (builds the series catalogue; about 20-30 minutes the first time)")
+        if (catalog.series.isEmpty()) echo("\nNext: mr sync  (downloads the series catalogue built each night)")
     }
 }
 
@@ -161,7 +166,7 @@ class RecommendCmd : MrCommand("recommend", "Your top recommendations, overall o
 
     override suspend fun AppContext.body() {
         val catalog = catalog()
-        if (catalog.series.isEmpty()) { echo("No catalogue yet. Run: mr fetch"); throw ProgramResult(1) }
+        if (catalog.series.isEmpty()) { echo("No catalogue yet. Run: mr sync  (or mr fetch to build one locally)"); throw ProgramResult(1) }
         val cfg = config()
         val rec = Recommender(catalog.series.values, cfg)
         val library = userDb.libraryItems(catalog)
@@ -201,7 +206,7 @@ class RecommendCmd : MrCommand("recommend", "Your top recommendations, overall o
 class GenresCmd : MrCommand("genres", "Main genres, ordered by how much of your history falls in each.") {
     override suspend fun AppContext.body() {
         val catalog = catalog()
-        if (catalog.series.isEmpty()) { echo("No catalogue yet. Run: mr fetch"); throw ProgramResult(1) }
+        if (catalog.series.isEmpty()) { echo("No catalogue yet. Run: mr sync  (or mr fetch to build one locally)"); throw ProgramResult(1) }
         val order = Recommender(catalog.series.values, config()).genreOrder(userDb.libraryItems(catalog))
         order.forEach { echo("%-14s %5.1f%% of your history   (%d series in catalogue)".format(it.genre, it.share * 100, it.catalogueCount)) }
     }
@@ -214,7 +219,7 @@ class EvalCmd : MrCommand("eval", "Holdout test: hide some series you liked and 
 
     override suspend fun AppContext.body() {
         val catalog = catalog()
-        if (catalog.series.isEmpty()) { echo("No catalogue yet. Run: mr fetch"); throw ProgramResult(1) }
+        if (catalog.series.isEmpty()) { echo("No catalogue yet. Run: mr sync  (or mr fetch to build one locally)"); throw ProgramResult(1) }
         var cfg = config()
         val library = userDb.libraryItems(catalog)
         val probe = Recommender(catalog.series.values, cfg)

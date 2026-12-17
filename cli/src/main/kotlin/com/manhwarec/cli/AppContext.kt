@@ -3,6 +3,7 @@ package com.manhwarec.cli
 import com.manhwarec.catalog.LoadedCatalog
 import com.manhwarec.catalog.MdIndex
 import com.manhwarec.catalog.load
+import com.manhwarec.db.CatalogDatabase
 import com.manhwarec.db.DatabaseFactory
 import com.manhwarec.db.MdLinkEntity
 import com.manhwarec.net.CachedHttp
@@ -16,17 +17,40 @@ import io.ktor.client.plugins.HttpTimeout
 import kotlinx.serialization.json.Json
 import java.io.File
 
-/** Where things live and the shared clients. Local data sits in data/local (git-ignored). */
-class AppContext(val root: File, private val say: (String) -> Unit) : AutoCloseable {
-    val dataDir = File(root, "data/local")
+/**
+ * Where things live and the shared clients. Local data sits in data/local (git-ignored); the
+ * nightly job points [dataDir] somewhere else so it never touches a library.
+ */
+class AppContext(
+    val root: File,
+    private val say: (String) -> Unit,
+    val dataDir: File = File(root, "data/local"),
+    /** See [CachedHttp]: off for the nightly job. */
+    private val staleFallback: Boolean = true,
+) : AutoCloseable {
     val importDir = File(root, "data/import")
+    val catalogFile get() = File(dataDir, "catalog.db")
+    val historyFile get() = File(dataDir, "history.db")
 
     private val userLazy = lazy { DatabaseFactory.user(File(dataDir, "user.db")) }
-    private val catalogLazy = lazy { DatabaseFactory.catalog(File(dataDir, "catalog.db")) }
     private val cacheLazy = lazy { DatabaseFactory.cache(File(dataDir, "cache.db")) }
+    private val historyLazy = lazy { DatabaseFactory.history(historyFile) }
     val userDb by userLazy
-    val catalogDb by catalogLazy
     private val cacheDb by cacheLazy
+    val historyDb by historyLazy
+
+    private var catalogHolder: CatalogDatabase? = null
+    val catalogDb: CatalogDatabase get() = catalogHolder ?: DatabaseFactory.catalog(catalogFile).also { catalogHolder = it }
+
+    /** Closes the catalogue so its file can be published or swapped; the next use reopens it. */
+    fun closeCatalog() {
+        catalogHolder?.let { runCatching { it.close() } }
+        catalogHolder = null
+    }
+
+    fun closeHistory() {
+        if (historyLazy.isInitialized()) runCatching { historyDb.close() }
+    }
 
     private val clientLazy = lazy {
         HttpClient(OkHttp) {
@@ -35,7 +59,7 @@ class AppContext(val root: File, private val say: (String) -> Unit) : AutoClosea
         }
     }
     private val client by clientLazy
-    private val http by lazy { CachedHttp(client, cacheDb.cache(), log = { say("  $it") }) }
+    private val http by lazy { CachedHttp(client, cacheDb.cache(), log = { say("  $it") }, staleFallback = staleFallback) }
     val anilist by lazy { AniListClient(http, log = say) }
     val mangaUpdates by lazy { MangaUpdatesClient(http) }
     val mangaDex by lazy { MangaDexClient(http) }
@@ -57,7 +81,8 @@ class AppContext(val root: File, private val say: (String) -> Unit) : AutoClosea
 
     override fun close() {
         if (userLazy.isInitialized()) runCatching { userDb.close() }
-        if (catalogLazy.isInitialized()) runCatching { catalogDb.close() }
+        closeCatalog()
+        closeHistory()
         if (cacheLazy.isInitialized()) runCatching { cacheDb.close() }
         if (clientLazy.isInitialized()) runCatching { client.close() }
     }

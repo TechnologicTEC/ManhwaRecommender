@@ -19,7 +19,10 @@ object DatabaseFactory {
 
     fun cache(file: File): CacheDatabase = open(Room.databaseBuilder<CacheDatabase>(file.absolutePath), file)
 
-    /** Server-only daily history. No destructive fallback: losing it would lose every trend. */
+    /**
+     * Server-only daily history. No destructive fallback: losing it would lose every trend.
+     * Close it before copying the file: closing folds the -wal side file back into history.db.
+     */
     fun history(file: File): HistoryDatabase = open(Room.databaseBuilder<HistoryDatabase>(file.absolutePath), file)
 
     private fun <T : RoomDatabase> open(builder: RoomDatabase.Builder<T>, file: File): T {

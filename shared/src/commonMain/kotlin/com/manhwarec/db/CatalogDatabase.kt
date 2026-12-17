@@ -103,7 +103,10 @@ data class StatsDeltaEntity(
     val muRankMonthChange: Int? = null,
     /** Days of history this series has in the last 90. */
     val historyDays: Int = 0,
-)
+) {
+    /** A real 7- or 30-day change from our own history (not only MangaUpdates' chart movement). */
+    val hasChange: Boolean get() = pop7d != null || pop30d != null || follows7d != null || follows30d != null
+}
 
 /** Last 90 daily values of one number, for the detail-screen chart. */
 @Entity(tableName = "stats_trend", primaryKeys = ["anilistId", "metric"])

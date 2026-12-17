@@ -48,6 +48,13 @@ class CachedHttpTest {
         assertEquals("stale", http.get("https://example.test/c", RateLimiter(0), ttlMs = 1))
     }
 
+    @Test fun nightlyJobDoesNotPassOffStaleDataAsFresh() = runTest {
+        val engine = MockEngine { respond("down", HttpStatusCode.ServiceUnavailable) }
+        val cache = FakeCacheDao().apply { map["GET https://example.test/e"] = HttpCacheEntity("GET https://example.test/e", "stale", 0) }
+        val http = CachedHttp(HttpClient(engine), cache, maxRetries = 1, staleFallback = false)
+        assertFailsWith<HttpStatusException> { http.get("https://example.test/e", RateLimiter(0), ttlMs = 1) }
+    }
+
     @Test fun notFoundIsNotRetried() = runTest {
         var calls = 0
         val engine = MockEngine { calls++; respond("nope", HttpStatusCode.NotFound) }

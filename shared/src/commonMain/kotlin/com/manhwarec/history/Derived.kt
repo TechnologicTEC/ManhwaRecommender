@@ -12,7 +12,10 @@ object Derived {
     /** How far back history must be read to compute everything for [today]. */
     fun windowStart(today: Int): Int = minOf(today - TREND_DAYS + 1, today - 30 - Trends.defaultSlack(30))
 
-    data class Result(val deltas: List<StatsDeltaEntity>, val trends: List<StatsTrendEntity>)
+    data class Result(val deltas: List<StatsDeltaEntity>, val trends: List<StatsTrendEntity>) {
+        /** Series with a real 7- or 30-day change (not just MangaUpdates' own chart movement). */
+        val withChanges: Int get() = deltas.count { it.hasChange }
+    }
 
     /**
      * [points] is history (including today's rows); only real readings count: MangaDex and

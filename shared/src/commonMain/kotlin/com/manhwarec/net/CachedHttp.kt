@@ -24,6 +24,12 @@ class CachedHttp(
     private val userAgent: String = "ManhwaRecommender/0.1 (personal, non-commercial)",
     private val maxRetries: Int = 5,
     private val log: (String) -> Unit = {},
+    /**
+     * When a source keeps failing, answer from an expired cached response instead. Handy on the PC;
+     * off in the nightly job, where a failure must show as one (its numbers are carried forward and
+     * marked as old) rather than as yesterday's data passed off as today's.
+     */
+    private val staleFallback: Boolean = true,
 ) {
     suspend fun get(url: String, limiter: RateLimiter, ttlMs: Long, onHeaders: (HttpResponse) -> Unit = {}): String =
         exec("GET $url", limiter, ttlMs, onHeaders) {
@@ -87,7 +93,7 @@ class CachedHttp(
             }
         }
         // Source is failing: fall back to stale data rather than breaking the run.
-        if (cached != null) {
+        if (cached != null && staleFallback) {
             log("Using stale cached response (${lastError?.message})")
             return cached.body
         }

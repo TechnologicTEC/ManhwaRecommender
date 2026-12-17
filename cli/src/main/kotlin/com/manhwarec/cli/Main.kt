@@ -9,12 +9,13 @@ class Mr : CliktCommand(name = "mr") {
     override fun help(context: Context) = """
         Manhwa Recommender (command line).
 
-        Typical first run:  mr import  ->  mr review  ->  mr fetch  ->  mr recommend
+        Typical first run:  mr import  ->  mr review  ->  mr sync  ->  mr recommend
+        (mr sync downloads the nightly catalogue; mr fetch builds one locally instead.)
     """.trimIndent()
 
     override fun run() = Unit
 }
 
 fun main(args: Array<String>) = Mr()
-    .subcommands(ImportCmd(), ReviewCmd(), FetchCmd(), RecommendCmd(), GenresCmd(), EvalCmd(), LibraryCmd())
+    .subcommands(ImportCmd(), ReviewCmd(), SyncCmd(), FetchCmd(), RecommendCmd(), GenresCmd(), EvalCmd(), LibraryCmd(), RefreshCmd())
     .main(args)
