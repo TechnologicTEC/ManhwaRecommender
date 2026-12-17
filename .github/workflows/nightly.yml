@@ -13,7 +13,9 @@ name: Nightly catalogue
 
 on:
   schedule:
-    - cron: "0 18 * * *" # every day at 18:00 UTC
+    # Every day at 18:17 UTC. Not on the hour: GitHub delays or drops scheduled runs most often at the
+    # start of an hour, when everyone's schedules fire at once.
+    - cron: "17 18 * * *"
   workflow_dispatch:
 
 permissions:

@@ -36,7 +36,7 @@ Recommender weights can be overridden in `data/local/rec-config.json` (same fiel
 
 ## Nightly catalogue (Phase 2)
 
-[`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) runs every day at 18:00 UTC (and on demand from the Actions tab: **Nightly catalogue → Run workflow**). It only handles public series data; your library never leaves your devices.
+[`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) runs every day at 18:17 UTC (and on demand from the Actions tab: **Nightly catalogue → Run workflow**). It only handles public series data; your library never leaves your devices.
 
 1. Downloads `history.db.gz` from the [`history`](../../releases/tag/history) release: one row of numbers per series per day.
 2. Runs `mr refresh`: AniList (all Korean series it will page through), MangaDex (follows, cross-site links) and MangaUpdates (ratings, chart positions). MangaUpdates is one request per series, so ongoing, new (started in the last 90 days) and the 600 most popular series are looked up daily and the rest once a week, about one request a second.

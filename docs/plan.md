@@ -143,7 +143,7 @@ Two SQLite files on the phone, plus `history.db` on the server.
 
 ## 5. Scheduled refresh and on-demand recompute
 
-**Nightly on GitHub Actions** (`cron: 0 18 * * *` UTC — overnight-ish; configurable):
+**Nightly on GitHub Actions** (`cron: 17 18 * * *` UTC, off the hour because GitHub delays or drops scheduled runs most at the start of an hour; configurable):
 1. Download yesterday's `history.db`.
 2. AniList: page through `Page.media(type: MANGA, countryOfOrigin: KR)` 50 per request, including titles, synonyms, genres, tags+rank, stats, status, chapters, `idMal`, top recommendations. Paced for 30 req/min (honours headers if higher).
 3. MangaDex: page `originalLanguage[]=ko` to build the AL↔MU↔MAL map from `links` (verified to contain `al`, `mu`, `mal`); batch statistics (follows, bayesian).
