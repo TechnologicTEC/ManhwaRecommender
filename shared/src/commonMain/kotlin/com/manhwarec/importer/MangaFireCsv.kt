@@ -1,8 +1,10 @@
 package com.manhwarec.importer
 
 import com.github.doyaaaaaken.kotlincsv.dsl.csvReader
+import kotlinx.serialization.Serializable
 
 /** One row of a MangaFire export, as written (no interpretation yet). */
+@Serializable
 data class CsvRow(
     val line: Int,
     val title: String,

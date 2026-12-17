@@ -35,12 +35,17 @@ fun tokenSetRatio(a: String, b: String): Double {
  * Similarity in 0..1 of two raw titles. Subset matches ("Solo Leveling" vs "Solo Leveling: Ragnarok")
  * are capped at 0.9 so they can never be auto-accepted on their own.
  */
-fun titleSimilarity(a: String, b: String): Double {
-    val na = normalizeTitle(a)
-    val nb = normalizeTitle(b)
+fun titleSimilarity(a: String, b: String): Double = normalizedSimilarity(normalizeTitle(a), normalizeTitle(b))
+
+/** [titleSimilarity] for titles already passed through [normalizeTitle]. */
+fun normalizedSimilarity(na: String, nb: String): Double {
     if (na.isEmpty() || nb.isEmpty()) return 0.0
     return max(levenshteinRatio(na, nb), 0.9 * tokenSetRatio(na, nb))
 }
+
+/** Best similarity between any title in [a] and any title in [b]. */
+fun bestSimilarity(a: List<String>, b: List<String>): Double =
+    a.maxOfOrNull { x -> b.maxOfOrNull { y -> titleSimilarity(x, y) } ?: 0.0 } ?: 0.0
 
 data class MatchCandidate(val key: String, val titles: List<String>)
 

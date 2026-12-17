@@ -1,0 +1,191 @@
+package com.manhwarec.library
+
+import com.manhwarec.catalog.catalogJson
+import com.manhwarec.currentTimeMillis
+import com.manhwarec.db.ImportRowEntity
+import com.manhwarec.db.ImportRunEntity
+import com.manhwarec.db.ReviewItemEntity
+import com.manhwarec.db.SeriesIdsEntity
+import com.manhwarec.db.SeriesMetaCacheEntity
+import com.manhwarec.db.SeriesTitleEntity
+import com.manhwarec.db.UserDatabase
+import com.manhwarec.importer.CsvRow
+import com.manhwarec.matching.normalizeTitle
+import com.manhwarec.model.LibraryStatus
+import com.manhwarec.model.SeriesKey
+import com.manhwarec.model.SeriesRecord
+import com.manhwarec.resolve.IdResolver
+import com.manhwarec.resolve.Resolution
+import com.manhwarec.resolve.ReviewCandidate
+import com.manhwarec.sources.MuSeries
+import kotlinx.serialization.builtins.ListSerializer
+
+data class ImportReport(
+    val runId: Long,
+    val total: Int,
+    val added: Int,
+    val raised: Int,
+    val unchanged: Int,
+    val skippedRemoved: Int,
+    val review: Int,
+    val viaCounts: Map<String, Int>,
+    val reviewLines: List<String>,
+    val raisedLines: List<String>,
+)
+
+/** Imports an export into the library following the re-import rules, sending doubtful rows to review. */
+class ImportService(private val db: UserDatabase, private val log: (String) -> Unit = {}) {
+
+    suspend fun import(rows: List<CsvRow>, fileName: String, fileHash: String, resolver: IdResolver): ImportReport {
+        val lib = db.library()
+        val imports = db.imports()
+        val now = currentTimeMillis()
+        val runId = imports.insertRun(ImportRunEntity(fileName = fileName, fileHash = fileHash, importedAt = now, totalRows = rows.size))
+        val resolved = resolver.resolve(rows)
+        val tombstones = lib.tombstones().map { it.seriesKey }.toSet()
+        val openReview = imports.openReview()
+
+        var added = 0; var raised = 0; var unchanged = 0; var skipped = 0; var review = 0
+        val via = mutableMapOf<String, Int>()
+        val reviewLines = mutableListOf<String>(); val raisedLines = mutableListOf<String>()
+        val rowLog = mutableListOf<ImportRowEntity>()
+
+        for (r in resolved) {
+            val rawJson = catalogJson.encodeToString(CsvRow.serializer(), r.row)
+            when (val res = r.resolution) {
+                is Resolution.Resolved -> {
+                    val rec = res.record
+                    val key = SeriesKey.anilist(rec.anilistId)
+                    val outcome = LibraryMerger.merge(lib.get(key), key in tombstones, key, rec.anilistId, r.links.mu,
+                        r.status!!, r.row.chapters, now)
+                    val label = when (outcome) {
+                        is MergeOutcome.Added -> { lib.upsert(outcome.entry); added++; "added" }
+                        is MergeOutcome.Raised -> {
+                            lib.upsert(outcome.entry); raised++
+                            raisedLines += "${rec.displayTitle}: ${outcome.from} → ${outcome.to}"; "raised"
+                        }
+                        MergeOutcome.Unchanged -> { unchanged++; "unchanged" }
+                        MergeOutcome.SkippedRemoved -> { skipped++; "skipped_removed" }
+                    }
+                    if (outcome !is MergeOutcome.SkippedRemoved) {
+                        storeSeries(key, rec, r.mu, r.row.title, r.links.mal, r.links.mu, r.links.muSlug, res.via.label, res.confidence, now)
+                    }
+                    via[res.via.label] = (via[res.via.label] ?: 0) + 1
+                    rowLog += ImportRowEntity(runId = runId, line = r.row.line, rawJson = rawJson, outcome = label, seriesKey = key, message = null)
+                    // A row that now resolves cleanly clears any older review item for it.
+                    openReview.filter { it.rawTitle == r.row.title }.forEach { imports.updateReview(it.copy(dismissed = true)) }
+                }
+                is Resolution.NeedsReview -> {
+                    review++
+                    openReview.filter { it.rawTitle == r.row.title }.forEach { imports.updateReview(it.copy(dismissed = true)) }
+                    imports.insertReview(
+                        ReviewItemEntity(
+                            runId = runId, line = r.row.line, rawJson = rawJson, rawTitle = r.row.title,
+                            reason = res.reason.name, detail = res.detail,
+                            candidatesJson = catalogJson.encodeToString(ListSerializer(ReviewCandidate.serializer()), res.candidates),
+                        )
+                    )
+                    reviewLines += "line ${r.row.line} \"${r.row.title}\": ${res.detail}"
+                    rowLog += ImportRowEntity(runId = runId, line = r.row.line, rawJson = rawJson, outcome = "review:${res.reason.name}", seriesKey = null, message = res.detail)
+                }
+            }
+        }
+        imports.insertRows(rowLog)
+        imports.updateRun(ImportRunEntity(runId, fileName, fileHash, now, rows.size, added, raised, unchanged, skipped, review))
+        return ImportReport(runId, rows.size, added, raised, unchanged, skipped, review, via, reviewLines, raisedLines)
+    }
+
+    /** Stores IDs, every known title and AniList metadata for a library series. */
+    suspend fun storeSeries(
+        key: String, rec: SeriesRecord?, mu: MuSeries?, mangafireTitle: String?,
+        malLink: Int?, muId: Long?, muSlug: String?, resolvedBy: String, confidence: Double, now: Long,
+    ) {
+        val lib = db.library()
+        val existingIds = lib.ids(key)
+        if (existingIds == null || existingIds.resolvedBy != "manual" || resolvedBy == "manual") {
+            lib.upsertIds(SeriesIdsEntity(key, rec?.anilistId, rec?.idMal ?: malLink, muId ?: existingIds?.muSeriesId,
+                muSlug ?: existingIds?.muSlug, existingIds?.mangadexUuid, resolvedBy, confidence))
+        }
+        val display = rec?.displayTitle ?: mu?.title ?: mangafireTitle
+        val titles = buildList {
+            rec?.titles?.let { t ->
+                t.english?.let { add(it to "anilist_english") }
+                t.romaji?.let { add(it to "anilist_romaji") }
+                t.native?.let { add(it to "anilist_native") }
+                t.synonyms.forEach { add(it to "anilist_synonym") }
+            }
+            mu?.let { m -> add(m.title to "mu_title"); m.associated.forEach { add(it to "mu_associated") } }
+            mangafireTitle?.let { add(it to "mangafire") }
+        }.filter { it.first.isNotBlank() }
+        lib.insertTitles(titles.map { (t, src) -> SeriesTitleEntity(seriesKey = key, title = t, normalised = normalizeTitle(t), source = src, isDisplay = t == display) })
+        if (rec != null) lib.upsertMeta(SeriesMetaCacheEntity(key, catalogJson.encodeToString(SeriesRecord.serializer(), rec), now))
+    }
+}
+
+/** Your answer to one review item. */
+sealed interface ReviewChoice {
+    /** This is the series (AniList ID). [status] is needed only when the CSV status was unknown. */
+    data class Pick(val anilistId: Int, val status: LibraryStatus? = null) : ReviewChoice
+    /** Not on AniList yet: keep it under its MangaUpdates ID. */
+    data class KeepMangaUpdatesOnly(val muSeriesId: Long, val status: LibraryStatus? = null) : ReviewChoice
+    /** Leave it out of the library. */
+    data object Dismiss : ReviewChoice
+}
+
+class ReviewService(
+    private val db: UserDatabase,
+    private val fetchRecord: suspend (Int) -> SeriesRecord?,
+    private val fetchMu: suspend (Long) -> MuSeries?,
+) {
+    suspend fun open(): List<ReviewItemEntity> = db.imports().openReview()
+
+    fun candidates(item: ReviewItemEntity): List<ReviewCandidate> =
+        catalogJson.decodeFromString(ListSerializer(ReviewCandidate.serializer()), item.candidatesJson)
+
+    fun row(item: ReviewItemEntity): CsvRow = catalogJson.decodeFromString(CsvRow.serializer(), item.rawJson)
+
+    /** Applies a choice and returns a one-line description of what happened. */
+    suspend fun apply(item: ReviewItemEntity, choice: ReviewChoice): String {
+        val now = currentTimeMillis()
+        val row = row(item)
+        val links = com.manhwarec.resolve.RowLinks.of(row)
+        if (choice == ReviewChoice.Dismiss) {
+            db.imports().updateReview(item.copy(dismissed = true, resolvedAt = now))
+            return "Left \"${row.title}\" out of the library."
+        }
+        val status = when (choice) {
+            is ReviewChoice.Pick -> choice.status
+            is ReviewChoice.KeepMangaUpdatesOnly -> choice.status
+            ReviewChoice.Dismiss -> null
+        } ?: LibraryStatus.fromMangaFire(row.folder) ?: return "Needs a status: \"${row.folder}\" isn't a known MangaFire status."
+
+        val (key, rec, mu) = when (choice) {
+            is ReviewChoice.Pick -> {
+                val rec = fetchRecord(choice.anilistId) ?: return "AniList has no series ${choice.anilistId}."
+                Triple(SeriesKey.anilist(rec.anilistId), rec, links.mu?.let { fetchMu(it) })
+            }
+            is ReviewChoice.KeepMangaUpdatesOnly -> Triple(SeriesKey.mangaUpdates(choice.muSeriesId), null, fetchMu(choice.muSeriesId))
+            ReviewChoice.Dismiss -> error("handled above")
+        }
+        val lib = db.library()
+        val tombstoned = lib.tombstones().any { it.seriesKey == key }
+        val outcome = LibraryMerger.merge(lib.get(key), tombstoned, key, rec?.anilistId, links.mu ?: mu?.seriesId, status, row.chapters, now)
+        val message = when (outcome) {
+            is MergeOutcome.Added -> { lib.upsert(outcome.entry); "Added \"${rec?.displayTitle ?: mu?.title ?: row.title}\" as ${status.label}." }
+            is MergeOutcome.Raised -> { lib.upsert(outcome.entry); "Already in library; chapters raised to ${outcome.to}." }
+            MergeOutcome.Unchanged -> "Already in library; nothing changed."
+            MergeOutcome.SkippedRemoved -> "You removed this series earlier, so it wasn't added back."
+        }
+        ImportService(db).storeSeries(key, rec, mu, row.title, links.mal, links.mu ?: mu?.seriesId, links.muSlug, "manual", 1.0, now)
+        db.imports().updateReview(item.copy(resolvedSeriesKey = key, resolvedAt = now))
+        return message
+    }
+}
+
+/** Earlier manual review choices, so the same doubtful row isn't asked about again on re-import. */
+suspend fun UserDatabase.manualChoices(): Map<String, Int> {
+    val manualKeys = library().allIds().filter { it.resolvedBy == "manual" && it.anilistId != null }.associate { it.seriesKey to it.anilistId!! }
+    return library().allTitles().filter { it.source == "mangafire" && it.seriesKey in manualKeys }
+        .associate { it.normalised to manualKeys.getValue(it.seriesKey) }
+}
+

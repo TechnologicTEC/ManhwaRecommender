@@ -1,0 +1,98 @@
+package com.manhwarec.resolve
+
+import com.manhwarec.catalog.FakeAniList
+import com.manhwarec.catalog.MdIndex
+import com.manhwarec.db.MdLinkEntity
+import com.manhwarec.importer.CsvRow
+import com.manhwarec.matching.TitleIndex
+import com.manhwarec.model.SeriesRecord
+import com.manhwarec.model.SeriesTitles
+import com.manhwarec.sources.MuSeries
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+
+class IdResolverTest {
+    private fun rec(id: Int, title: String, mal: Int? = null) =
+        SeriesRecord(anilistId = id, idMal = mal, titles = SeriesTitles(english = title), country = "KR", format = "MANGA")
+
+    private fun mu(id: Long, title: String, vararg assoc: String) =
+        MuSeries(id, title, assoc.toList(), "Manhwa", null, null, null, null, null, null, null, null, null, null, null)
+
+    private fun row(title: String, folder: String = "Reading", al: Int? = null, mal: Int? = null, muSlug: String? = null) =
+        CsvRow(2, title, 0, folder,
+            mal?.let { "https://myanimelist.net/manga/$it" } ?: "",
+            al?.let { "https://anilist.co/manga/$it" } ?: "",
+            muSlug?.let { "https://mangaupdates.com/series/$it" } ?: "")
+
+    private val alpha = rec(1, "Alpha Knight", mal = 101)
+    private val beta = rec(2, "Beta Mage", mal = 202)
+    private val anilist = FakeAniList(emptyList(), emptyList(), listOf(alpha, beta))
+    private val muAlpha = mu("aaa".toLong(36), "Alpha Knight", "Alpha no Kishi")
+
+    private fun resolver(md: List<MdLinkEntity> = emptyList(), titles: Map<String, List<String>> = emptyMap()) =
+        IdResolver(anilist, { id -> if (id == muAlpha.seriesId) muAlpha else null }, MdIndex(md), TitleIndex(titles))
+
+    @Test fun consistentLinksResolve() = runTest {
+        val r = resolver().resolve(listOf(row("Alpha Knight", al = 1, mal = 101, muSlug = "aaa"))).single()
+        val res = assertIs<Resolution.Resolved>(r.resolution)
+        assertEquals(1, res.record.anilistId)
+        assertEquals(ResolvedVia.LINK, res.via)
+    }
+
+    @Test fun malDisagreementIsAConflict() = runTest {
+        val r = resolver().resolve(listOf(row("Alpha Knight", al = 1, mal = 202))).single()
+        assertEquals(ReviewReason.CONFLICT, assertIs<Resolution.NeedsReview>(r.resolution).reason)
+    }
+
+    @Test fun mangaDexDisagreementIsAConflict() = runTest {
+        val md = listOf(MdLinkEntity("u", 2, 202, muAlpha.seriesId, "Beta Mage"))
+        val r = resolver(md).resolve(listOf(row("Alpha Knight", al = 1, muSlug = "aaa"))).single()
+        val review = assertIs<Resolution.NeedsReview>(r.resolution)
+        assertEquals(ReviewReason.CONFLICT, review.reason)
+        assertEquals(setOf(1, 2, null), review.candidates.map { it.anilistId }.toSet())
+    }
+
+    @Test fun mismatchedTitlesAcrossSitesIsAConflict() = runTest {
+        val r = resolver().resolve(listOf(row("Beta Mage", al = 2, muSlug = "aaa"))).single()
+        assertEquals(ReviewReason.CONFLICT, assertIs<Resolution.NeedsReview>(r.resolution).reason)
+    }
+
+    @Test fun malOnlyResolvesViaMal() = runTest {
+        val res = assertIs<Resolution.Resolved>(resolver().resolve(listOf(row("whatever", mal = 202))).single().resolution)
+        assertEquals(2, res.record.anilistId)
+        assertEquals(ResolvedVia.VIA_MAL, res.via)
+    }
+
+    @Test fun muOnlyResolvesViaMangaDex() = runTest {
+        val md = listOf(MdLinkEntity("u", 1, 101, muAlpha.seriesId, "Alpha Knight"))
+        val res = assertIs<Resolution.Resolved>(resolver(md).resolve(listOf(row("Alpha Knight", muSlug = "aaa"))).single().resolution)
+        assertEquals(ResolvedVia.VIA_MANGADEX, res.via)
+    }
+
+    @Test fun noLinksExactUniqueTitleIsAccepted() = runTest {
+        val titles = mapOf("al:1" to listOf("Alpha Knight"), "al:2" to listOf("Beta Mage"))
+        val res = assertIs<Resolution.Resolved>(resolver(titles = titles).resolve(listOf(row("Alpha Knight"))).single().resolution)
+        assertEquals(ResolvedVia.FUZZY, res.via)
+        assertEquals(1, res.record.anilistId)
+    }
+
+    @Test fun noLinksAmbiguousTitleGoesToReview() = runTest {
+        val titles = mapOf("al:1" to listOf("Alpha Knight"), "al:2" to listOf("The Alpha Knight"))
+        val r = resolver(titles = titles).resolve(listOf(row("Alpha Knight"))).single()
+        assertEquals(ReviewReason.NO_LINKS, assertIs<Resolution.NeedsReview>(r.resolution).reason)
+    }
+
+    @Test fun unknownStatusGoesToReview() = runTest {
+        val r = resolver().resolve(listOf(row("Alpha Knight", folder = "Favourite", al = 1))).single()
+        assertEquals(ReviewReason.UNKNOWN_STATUS, assertIs<Resolution.NeedsReview>(r.resolution).reason)
+    }
+
+    @Test fun duplicateRowGoesToReview() = runTest {
+        val rows = listOf(row("Alpha Knight", al = 1), row("Alpha Knight again", al = 1).copy(line = 3))
+        val out = resolver().resolve(rows)
+        assertIs<Resolution.Resolved>(out[0].resolution)
+        assertEquals(ReviewReason.DUPLICATE, assertIs<Resolution.NeedsReview>(out[1].resolution).reason)
+    }
+}
