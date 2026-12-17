@@ -4,6 +4,20 @@ Status: **design chosen, not built yet.** v2 gets implemented after Phase 5 and 
 
 Figma file: <https://www.figma.com/design/KfHGwiMRuTaAqrIS8w6Nnq>
 
+## When to start building v2
+
+Don't start until all of these are true:
+
+1. **Phase 5 is finished and merged into `main`.** Phase 5 covers the polish and weight tuning, the empty and error states, and the release-signed APK (see `docs/plan.md`).
+2. **The remaining open items after Phase 5 are done**, and the app works the way you want on your phone.
+3. **You're happy with how the recommendations behave.** v2 changes only the look. Changing how picks are chosen while the screens are being rebuilt makes both harder to check.
+
+Then:
+
+- Start from an up-to-date `main` in a fresh branch. Bring this note across first, by merging this branch (`claude/v2-design-f51f1c`) or copying `docs/design/` over.
+- Phase 5 adds empty and error states after this design was made. Give them the v2 colours and type rather than redesigning them, and compare them with the States frames in Figma.
+- Build in the order under "What building it in Compose involves" below. The app should keep working after each step, so it can stop partway at any time.
+
 | Page | What's on it |
 |---|---|
 | Read me | The three directions side by side, and the generated cover-art sheet |
