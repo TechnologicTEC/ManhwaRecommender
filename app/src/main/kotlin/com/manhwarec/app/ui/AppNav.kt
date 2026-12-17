@@ -3,6 +3,7 @@ package com.manhwarec.app.ui
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -26,16 +27,21 @@ import com.manhwarec.app.R
 import kotlinx.serialization.Serializable
 import kotlin.reflect.KClass
 
+@Serializable object ForYouRoute
+@Serializable object ByGenreRoute
 @Serializable object LibraryRoute
 @Serializable object ImportRoute
 @Serializable object SettingsRoute
 @Serializable object AddRoute
 @Serializable object RateRoute
 @Serializable data class EditRoute(val key: String)
+@Serializable data class DetailRoute(val anilistId: Int)
 
 private data class Tab(val route: Any, val type: KClass<*>, val label: String, val icon: ImageVector? = null, val iconRes: Int? = null)
 
 private val tabs = listOf(
+    Tab(ForYouRoute, ForYouRoute::class, "For You", icon = Icons.Default.Favorite),
+    Tab(ByGenreRoute, ByGenreRoute::class, "By Genre", iconRes = R.drawable.ic_genre),
     Tab(LibraryRoute, LibraryRoute::class, "Library", iconRes = R.drawable.ic_library),
     Tab(ImportRoute, ImportRoute::class, "Import", iconRes = R.drawable.ic_import),
     Tab(SettingsRoute, SettingsRoute::class, "Settings", icon = Icons.Default.Settings),
@@ -71,7 +77,9 @@ fun AppNav() {
             }
         },
     ) { padding ->
-        NavHost(nav, startDestination = LibraryRoute, modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
+        NavHost(nav, startDestination = ForYouRoute, modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
+            composable<ForYouRoute> { ForYouScreen(onOpen = { nav.navigate(DetailRoute(it)) }) }
+            composable<ByGenreRoute> { ByGenreScreen(onOpen = { nav.navigate(DetailRoute(it)) }) }
             composable<LibraryRoute> {
                 LibraryScreen(
                     onEdit = { nav.navigate(EditRoute(it)) },
@@ -84,7 +92,12 @@ fun AppNav() {
             composable<SettingsRoute> { SettingsScreen() }
             composable<AddRoute> { AddScreen(onBack = { nav.popBackStack() }) }
             composable<RateRoute> { RateScreen(onBack = { nav.popBackStack() }) }
-            composable<EditRoute> { e -> EditScreen(e.toRoute<EditRoute>().key, onBack = { nav.popBackStack() }) }
+            composable<EditRoute> { e ->
+                EditScreen(e.toRoute<EditRoute>().key, onBack = { nav.popBackStack() }, onDetails = { nav.navigate(DetailRoute(it)) })
+            }
+            composable<DetailRoute> { e ->
+                DetailScreen(e.toRoute<DetailRoute>().anilistId, onBack = { nav.popBackStack() }, onEdit = { nav.navigate(EditRoute(it)) })
+            }
         }
     }
 }

@@ -65,6 +65,9 @@ fun SettingsScreen() {
     var removed by remember { mutableStateOf<List<RemovedSeries>>(emptyList()) }
     LaunchedEffect(version, workState) { info = graph.catalog.info() }
     LaunchedEffect(removedVersion) { removed = graph.library.removed() }
+    val notInterested by graph.library.notInterested.collectAsStateWithLifecycle()
+    var hiddenTitles by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    LaunchedEffect(notInterested, version) { hiddenTitles = graph.recs.titles(notInterested) }
 
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
@@ -134,6 +137,19 @@ fun SettingsScreen() {
                     }
                     Text("Importing a saved copy adds series you don't have. For ones you do, chapters only go up; statuses and ratings stay as they are.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+            if (notInterested.isNotEmpty()) Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Not interested (${notInterested.size})", style = MaterialTheme.typography.titleMedium)
+                    Text("Series you hid from recommendations. Show one again and it can be recommended again.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    notInterested.forEach { id ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(hiddenTitles[id] ?: "AniList #$id", Modifier.weight(1f))
+                            TextButton(onClick = { scope.launch { graph.library.allowAgain(id) } }) { Text("Show again") }
+                        }
+                    }
                 }
             }
             if (removed.isNotEmpty()) Card(Modifier.fillMaxWidth()) {

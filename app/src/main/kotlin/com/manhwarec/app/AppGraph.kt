@@ -6,6 +6,7 @@ import com.manhwarec.app.data.CatalogStore
 import com.manhwarec.app.data.ImportManager
 import com.manhwarec.app.data.LibraryRepository
 import com.manhwarec.app.data.Prefs
+import com.manhwarec.app.data.RecEngine
 import com.manhwarec.app.data.SeriesSearch
 import com.manhwarec.catalog.JavaCatalogSyncIo
 import com.manhwarec.db.DatabaseFactory
@@ -38,6 +39,7 @@ class AppGraph(context: Context) {
     val library by lazy { LibraryRepository(userDb, appScope) }
     val search by lazy { SeriesSearch(this) }
     val imports by lazy { ImportManager(this) }
+    val recs by lazy { RecEngine(this) }
     val review by lazy {
         ReviewService(userDb, { id -> anilist.byIds(listOf(id)).firstOrNull() }, { mangaUpdates.series(it) })
     }

@@ -5,7 +5,9 @@ import com.manhwarec.library.AddOutcome
 import com.manhwarec.library.LibraryBackupService
 import com.manhwarec.library.LibraryEditor
 import com.manhwarec.library.LibraryRow
+import com.manhwarec.library.RecFeedback
 import com.manhwarec.library.RestoreReport
+import com.manhwarec.library.excludedAnilistIds
 import com.manhwarec.library.libraryRows
 import com.manhwarec.model.LibraryStatus
 import com.manhwarec.model.SeriesRecord
@@ -21,14 +23,39 @@ data class RemovedSeries(val key: String, val title: String, val removedAt: Long
 class LibraryRepository(private val db: UserDatabase, scope: CoroutineScope) {
     private val editor = LibraryEditor(db)
     private val backup = LibraryBackupService(db)
+    private val feedback = RecFeedback(db)
 
     private val _rows = MutableStateFlow<List<LibraryRow>?>(null)
     /** Null until first loaded. */
     val rows: StateFlow<List<LibraryRow>?> = _rows
 
+    private val _excluded = MutableStateFlow<Set<Int>?>(null)
+    /** AniList IDs never recommended besides the library: removed or "Not interested". Null until loaded. */
+    val excluded: StateFlow<Set<Int>?> = _excluded
+
+    private val _notInterested = MutableStateFlow<List<Int>>(emptyList())
+    /** Series you said you're not interested in, newest first. */
+    val notInterested: StateFlow<List<Int>> = _notInterested
+
     init { scope.launch { refresh() } }
 
-    suspend fun refresh() { _rows.value = db.libraryRows() }
+    suspend fun refresh() {
+        val rows = db.libraryRows()
+        val excluded = db.excludedAnilistIds()
+        _notInterested.value = feedback.notInterestedIds()
+        _rows.value = rows
+        _excluded.value = excluded
+    }
+
+    /** Hides a recommended series from now on. */
+    suspend fun notInterested(anilistId: Int) { feedback.notInterested(anilistId); refresh() }
+
+    /** Lets a "Not interested" series be recommended again. */
+    suspend fun allowAgain(anilistId: Int) { feedback.allowAgain(anilistId); refresh() }
+
+    /** Adds a recommended series with the status you picked. */
+    suspend fun addFromRecommendation(record: SeriesRecord, muSeriesId: Long?, status: LibraryStatus): AddOutcome =
+        feedback.addFromRecommendation(record, muSeriesId, status).also { refresh() }
 
     suspend fun update(key: String, status: LibraryStatus, chapters: Int, rating: Int?) {
         editor.update(key, status, chapters, rating); refresh()
@@ -46,7 +73,7 @@ class LibraryRepository(private val db: UserDatabase, scope: CoroutineScope) {
         return editor.removed().map { RemovedSeries(it.seriesKey, titles[it.seriesKey] ?: it.seriesKey, it.removedAt) }
     }
 
-    suspend fun allowBack(key: String) = editor.forgetRemoval(key)
+    suspend fun allowBack(key: String) { editor.forgetRemoval(key); refresh() }
 
     suspend fun exportJson(): String = backup.export()
 

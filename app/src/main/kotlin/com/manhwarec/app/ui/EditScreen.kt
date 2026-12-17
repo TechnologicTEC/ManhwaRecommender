@@ -49,7 +49,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditScreen(key: String, onBack: () -> Unit) {
+fun EditScreen(key: String, onBack: () -> Unit, onDetails: (Int) -> Unit) {
     val context = LocalContext.current
     val graph = context.graph
     val scope = rememberCoroutineScope()
@@ -117,8 +117,11 @@ fun EditScreen(key: String, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Save") }
             SeriesKey.anilistIdOf(key)?.let { id ->
-                TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, "https://anilist.co/manga/$id".toUri())) }) {
-                    Text("Open on AniList")
+                Row {
+                    TextButton(onClick = { onDetails(id) }) { Text("Series details") }
+                    TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, "https://anilist.co/manga/$id".toUri())) }) {
+                        Text("Open on AniList")
+                    }
                 }
             }
             row.record?.description?.takeIf { it.isNotBlank() }?.let {
