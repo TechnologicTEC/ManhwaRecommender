@@ -1,0 +1,115 @@
+# Nightly catalogue refresh (Phase 2).
+#
+# Public series data only: this job never sees a library. It
+#   1. downloads yesterday's history.db (daily snapshots) from the `history` release,
+#   2. runs `mr refresh`: AniList + MangaDex + MangaUpdates -> today's snapshot -> 7/30-day changes
+#      and 90-day trends -> a fresh catalog.db,
+#   3. uploads history.db (plus one dated copy per week) and publishes catalog.db.gz with
+#      catalog-meta.json on the `catalog-latest` release, which `mr sync` and the phone download.
+# It fails only if AniList fails (or history can't be read); other sources falling over are shown as
+# warnings and their last good numbers are carried forward.
+
+name: Nightly catalogue
+
+on:
+  schedule:
+    - cron: "0 18 * * *" # every day at 18:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write # upload release assets
+  actions: write # keep the schedule switched on (see the last step)
+
+concurrency:
+  group: nightly-catalogue
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DATA: data/server
+      OUT: out
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      # Speeds up a second run on the same day. Entries expire after 20 hours, so each nightly run
+      # still fetches fresh numbers, and the nightly job never falls back to expired entries.
+      - name: Restore HTTP cache
+        uses: actions/cache/restore@v6
+        with:
+          path: data/server/cache.db
+          key: http-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: http-cache-
+
+      - name: Download history
+        run: |
+          mkdir -p "$DATA" "$OUT"
+          if gh release view history >/dev/null 2>&1; then
+            # If the release exists but the file can't be fetched, stop here rather than start a new,
+            # empty history that would then replace the real one.
+            gh release download history --pattern history.db.gz --dir "$DATA" --clobber
+            gunzip -f "$DATA/history.db.gz"
+            echo "History: $(du -h "$DATA/history.db" | cut -f1)"
+          else
+            echo "No history release yet: this run starts the history."
+          fi
+
+      - name: Build
+        run: bash ./gradlew :cli:installDist --no-daemon
+
+      - name: Refresh
+        run: cli/build/install/mr/bin/mr refresh --data-dir "$DATA" --publish-dir "$OUT"
+
+      - name: Save HTTP cache
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: data/server/cache.db
+          key: http-cache-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload history
+        run: |
+          test ! -e "$DATA/history.db-wal" || { echo "history.db was not closed cleanly"; exit 1; }
+          gzip -9 -c "$DATA/history.db" > "$OUT/history.db.gz"
+          if ! gh release view history >/dev/null 2>&1; then
+            gh release create history --prerelease --title "History (daily snapshots)" \
+              --notes "Daily stat snapshots used by the nightly job. Not needed by the app. history.db.gz is the rolling file; history-YYYY-Www.db.gz are weekly copies kept in case it is ever damaged."
+          fi
+          gh release upload history "$OUT/history.db.gz" --clobber
+          week="history-$(date -u +%G-W%V).db.gz"
+          if ! gh release view history --json assets -q '.assets[].name' | grep -qx "$week"; then
+            cp "$OUT/history.db.gz" "$OUT/$week"
+            gh release upload history "$OUT/$week"
+          fi
+          # Keep the 8 most recent weekly copies.
+          gh release view history --json assets -q '.assets[].name' \
+            | grep -E '^history-[0-9]{4}-W[0-9]{2}\.db\.gz$' | sort | head -n -8 \
+            | xargs -r -I{} gh release delete-asset history {} --yes
+
+      - name: Publish catalogue
+        run: |
+          if ! gh release view catalog-latest >/dev/null 2>&1; then
+            gh release create catalog-latest --latest --title "Latest catalogue" \
+              --notes "Rebuilt every night by the Nightly catalogue workflow. catalog.db.gz is the series catalogue the app (and mr sync) downloads; catalog-meta.json describes it."
+          fi
+          # The description goes last, so it never points at a catalogue that isn't uploaded yet.
+          gh release upload catalog-latest "$OUT/catalog.db.gz" --clobber
+          gh release upload catalog-latest "$OUT/catalog-meta.json" --clobber
+          cat "$OUT/catalog-meta.json"
+
+      # GitHub switches off scheduled workflows in repositories with no activity for 60 days.
+      # Re-enabling it on every run keeps the nightly job going; harmless if it does nothing.
+      - name: Keep the schedule enabled
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/nightly.yml/enable"
