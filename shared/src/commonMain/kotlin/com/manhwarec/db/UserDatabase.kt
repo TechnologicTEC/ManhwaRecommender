@@ -137,6 +137,11 @@ interface LibraryDao {
     @Query("SELECT * FROM series_meta_cache") suspend fun allMeta(): List<SeriesMetaCacheEntity>
     @Upsert suspend fun upsertMeta(meta: SeriesMetaCacheEntity)
 
+    @Query("DELETE FROM series_ids WHERE seriesKey = :key") suspend fun deleteIds(key: String)
+    @Query("DELETE FROM series_title WHERE seriesKey = :key") suspend fun deleteTitles(key: String)
+    @Query("DELETE FROM series_meta_cache WHERE seriesKey = :key") suspend fun deleteMeta(key: String)
+    @Query("UPDATE feedback SET seriesKey = :to WHERE seriesKey = :from") suspend fun moveFeedback(from: String, to: String)
+
     @Query("SELECT * FROM feedback") suspend fun feedback(): List<FeedbackEntity>
     @Insert suspend fun addFeedback(f: FeedbackEntity)
     @Query("DELETE FROM feedback WHERE seriesKey = :key AND kind = :kind") suspend fun deleteFeedback(key: String, kind: String)

@@ -65,6 +65,7 @@ class ImportCmd : MrCommand("import", "Import a MangaFire CSV export (default: t
         val resolver = IdResolver(anilist, { mangaUpdates.series(it) }, mdIndex(catalog), index, userDb.manualChoices(),
             log = { echo(it) }, muSearch = { mangaUpdates.search(it) })
         val report = ImportService(userDb) { echo(it) }.import(rows, f.name, sha256(text), resolver)
+        upgradeMangaUpdatesOnly()
 
         echo("")
         echo("Rows: ${report.total}  |  added ${report.added}  |  chapters raised ${report.raised}  |  unchanged ${report.unchanged}" +

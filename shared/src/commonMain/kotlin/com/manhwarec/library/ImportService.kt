@@ -57,6 +57,9 @@ class ImportService(private val db: UserDatabase, private val log: (String) -> U
         // remembered by the resolver instead (manualChoices), since they resolve to a full AniList record.
         val keptMuOnly = answered.filter { !it.dismissed && SeriesKey.mangaUpdatesIdOf(it.resolvedSeriesKey ?: "") != null }
             .associate { RowIdentity.of(decodeRow(it.rawJson)) to it.resolvedSeriesKey!! }
+        // MangaUpdates-only series since moved to their AniList entry (MuUpgrader): "mu:<id>" -> "al:<id>".
+        val upgraded = lib.allIds().filter { it.anilistId != null && it.muSeriesId != null }
+            .associate { SeriesKey.mangaUpdates(it.muSeriesId!!) to it.seriesKey }
 
         var added = 0; var raised = 0; var unchanged = 0; var skipped = 0; var review = 0; var leftOut = 0
         val via = mutableMapOf<String, Int>()
@@ -89,12 +92,14 @@ class ImportService(private val db: UserDatabase, private val log: (String) -> U
                 continue
             }
             // You kept this row as MangaUpdates-only before and it still has no AniList match: merge it into that entry.
-            val muKey = keptMuOnly[RowIdentity.of(r.row)]
+            val keptKey = keptMuOnly[RowIdentity.of(r.row)]
+            // Once AniList has it, the entry lives under its AniList key; merge there, never re-create the old one.
+            val muKey = keptKey?.let { k -> if (lib.get(k) == null && k !in tombstones) upgraded[k] ?: k else k }
             if (muKey != null && r.resolution is Resolution.NeedsReview) {
                 val status = statusFor(r, muKey)
                 if (status != null || muKey in tombstones) {
                     val outcome = if (status == null) MergeOutcome.SkippedRemoved else LibraryMerger.merge(lib.get(muKey), muKey in tombstones,
-                        muKey, null, r.links.mu ?: SeriesKey.mangaUpdatesIdOf(muKey), status, r.row.chapters, now)
+                        muKey, SeriesKey.anilistIdOf(muKey), r.links.mu ?: SeriesKey.mangaUpdatesIdOf(muKey), status, r.row.chapters, now)
                     val label = record(outcome, r.row.title)
                     via[ResolvedVia.MANUAL.label] = (via[ResolvedVia.MANUAL.label] ?: 0) + 1
                     rowLog += ImportRowEntity(runId = runId, line = r.row.line, rawJson = rawJson, outcome = label, seriesKey = muKey, message = null)

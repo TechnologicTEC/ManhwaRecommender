@@ -9,6 +9,8 @@ import com.manhwarec.library.RecFeedback
 import com.manhwarec.library.RestoreReport
 import com.manhwarec.library.excludedAnilistIds
 import com.manhwarec.library.libraryRows
+import com.manhwarec.library.upgradeMangaUpdatesOnly
+import com.manhwarec.library.describeUpgrades
 import com.manhwarec.model.LibraryStatus
 import com.manhwarec.model.SeriesRecord
 import kotlinx.coroutines.CoroutineScope
@@ -74,6 +76,16 @@ class LibraryRepository(private val db: UserDatabase, scope: CoroutineScope) {
     }
 
     suspend fun allowBack(key: String) { editor.forgetRemoval(key); refresh() }
+
+    /**
+     * Moves series you kept as MangaUpdates-only to their AniList entry once the catalogue links them
+     * (see MuUpgrader). Returns a line saying what moved, or null.
+     */
+    suspend fun upgradeMangaUpdatesOnly(catalog: CatalogStore): String? {
+        val done = catalog.read { db.upgradeMangaUpdatesOnly(it) }.orEmpty()
+        if (done.isNotEmpty()) refresh()
+        return describeUpgrades(done)
+    }
 
     suspend fun exportJson(): String = backup.export()
 

@@ -143,7 +143,7 @@ class SyncCmd : MrCommand("sync", "Download the latest catalogue built by the ni
             log = { echo(it) },
         )
         when (val r = syncer.sync(force)) {
-            is SyncResult.UpToDate -> { echo("Already up to date (built ${whenText(r.manifest.builtAt)})."); return }
+            is SyncResult.UpToDate -> echo("Already up to date (built ${whenText(r.manifest.builtAt)}).")
             is SyncResult.WrongFormat -> {
                 val what = if (r.newer) "newer than this program understands; update it (git pull, then gradlew.bat :cli:installDist)"
                     else "older than this program expects; wait for the next nightly run"
@@ -167,6 +167,7 @@ class SyncCmd : MrCommand("sync", "Download the latest catalogue built by the ni
                 if (failed.isNotEmpty()) echo("Note: ${failed.joinToString()} failed on that run; their numbers are from earlier days.")
             }
         }
+        upgradeMangaUpdatesOnly()
     }
 
     private fun whenText(ms: Long): String =

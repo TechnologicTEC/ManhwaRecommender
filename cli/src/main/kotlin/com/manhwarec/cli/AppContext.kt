@@ -6,6 +6,8 @@ import com.manhwarec.catalog.load
 import com.manhwarec.db.CatalogDatabase
 import com.manhwarec.db.DatabaseFactory
 import com.manhwarec.db.MdLinkEntity
+import com.manhwarec.library.describeUpgrades
+import com.manhwarec.library.upgradeMangaUpdatesOnly
 import com.manhwarec.net.CachedHttp
 import com.manhwarec.net.defaultHttpClient
 import com.manhwarec.rec.RecConfig
@@ -65,6 +67,12 @@ class AppContext(
         say("No catalogue yet; fetching MangaDex cross-links for ID checks...")
         val links = mangaDex.crawlKorean { n, _ -> if (n % 2000 == 0) say("  $n entries") }
         return MdIndex(links.map { MdLinkEntity(it.uuid, it.anilistId, it.malId, it.muSeriesId, it.title) })
+    }
+
+    /** Moves library series kept as MangaUpdates-only to their AniList entry once the catalogue links them. */
+    suspend fun upgradeMangaUpdatesOnly() {
+        if (!catalogFile.exists()) return
+        describeUpgrades(userDb.upgradeMangaUpdatesOnly(catalogDb))?.let { say(it) }
     }
 
     fun config(): RecConfig {

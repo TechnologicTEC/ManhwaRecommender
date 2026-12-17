@@ -28,7 +28,9 @@ class CatalogWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val manual = inputData.getBoolean(KEY_MANUAL, false)
         val result = graph.catalog.sync(force = inputData.getBoolean(KEY_FORCE, false))
         val ok = result !is SyncResult.Failed
-        val message = describe(result)
+        // A new catalogue may now have series you kept as MangaUpdates-only.
+        val upgraded = if (result is SyncResult.Installed) runCatching { graph.library.upgradeMangaUpdatesOnly(graph.catalog) }.getOrNull() else null
+        val message = listOfNotNull(describe(result), upgraded).joinToString(" ")
         graph.prefs.recordCheck(System.currentTimeMillis(), message, ok)
         // Read the new catalogue now (and save its quick-start snapshot), so the next list doesn't wait for it.
         if (result is SyncResult.Installed) graph.recs.warmUp()
