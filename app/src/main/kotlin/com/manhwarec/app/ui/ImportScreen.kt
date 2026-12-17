@@ -178,6 +178,7 @@ private fun Summary(fileName: String, r: ImportReport, onDismiss: () -> Unit) {
             SummaryLine("Chapters raised", r.raised)
             SummaryLine("Already up to date", r.unchanged)
             if (r.skippedRemoved > 0) SummaryLine("Skipped (you removed them)", r.skippedRemoved)
+            if (r.leftOut > 0) SummaryLine("Left out (your earlier choice)", r.leftOut)
             SummaryLine("Need your review", r.review)
             if (r.viaCounts.isNotEmpty()) Text("Matched by: " + r.viaCounts.entries.joinToString { "${VIA[it.key] ?: it.key} ${it.value}" },
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))

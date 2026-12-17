@@ -68,7 +68,9 @@ class ImportCmd : MrCommand("import", "Import a MangaFire CSV export (default: t
 
         echo("")
         echo("Rows: ${report.total}  |  added ${report.added}  |  chapters raised ${report.raised}  |  unchanged ${report.unchanged}" +
-            "  |  skipped (you removed them) ${report.skippedRemoved}  |  to review ${report.review}")
+            "  |  skipped (you removed them) ${report.skippedRemoved}" +
+            (if (report.leftOut > 0) "  |  left out (your earlier choice) ${report.leftOut}" else "") +
+            "  |  to review ${report.review}")
         echo("Matched by: " + report.viaCounts.entries.joinToString { "${it.key} ${it.value}" })
         report.raisedLines.take(20).forEach { echo("  raised: $it") }
         if (report.review > 0) {
