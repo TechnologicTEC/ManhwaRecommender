@@ -22,15 +22,20 @@ data class MdXref(
     val createdAt: String,
 )
 
+/** Source of cross-site links (an interface so tests can fake it). */
+interface MdLinkSource {
+    suspend fun crawlKorean(progress: (Int, Int?) -> Unit = { _, _ -> }): List<MdXref>
+}
+
 /** MangaDex public API. Its list endpoint can't page past 10,000, so we walk by creation date. */
 class MangaDexClient(
     private val http: CachedHttp,
     private val limiter: RateLimiter = RateLimiter(500),
     private val ttlMs: Long = 20 * AniListClient.HOUR,
-) : StatsSource {
+) : StatsSource, MdLinkSource {
     override val id = "mangadex"
 
-    suspend fun crawlKorean(progress: (Int, Int?) -> Unit = { _, _ -> }): List<MdXref> {
+    override suspend fun crawlKorean(progress: (Int, Int?) -> Unit): List<MdXref> {
         val seen = LinkedHashMap<String, MdXref>()
         var since: String? = null
         while (true) {

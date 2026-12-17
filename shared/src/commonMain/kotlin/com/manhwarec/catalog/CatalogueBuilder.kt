@@ -10,8 +10,8 @@ import com.manhwarec.db.SeriesXrefEntity
 import com.manhwarec.db.StatsLatestEntity
 import com.manhwarec.matching.normalizeTitle
 import com.manhwarec.model.SeriesRecord
-import com.manhwarec.sources.AniListClient
-import com.manhwarec.sources.MangaDexClient
+import com.manhwarec.sources.AniListApi
+import com.manhwarec.sources.MdLinkSource
 import com.manhwarec.sources.MdXref
 import com.manhwarec.sources.SourceStats
 import com.manhwarec.sources.StatsSource
@@ -45,8 +45,8 @@ data class BuildReport(
  * its failure is recorded instead of breaking the build.
  */
 class CatalogueBuilder(
-    private val anilist: AniListClient,
-    private val mangadex: MangaDexClient?,
+    private val anilist: AniListApi,
+    private val mangadex: MdLinkSource?,
     private val statsSources: List<StatsSource>,
     private val db: CatalogDatabase,
     private val log: (String) -> Unit = {},

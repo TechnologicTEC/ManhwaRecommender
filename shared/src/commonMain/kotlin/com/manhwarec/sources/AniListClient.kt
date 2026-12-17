@@ -14,28 +14,37 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+/** What the rest of the app needs from AniList (an interface so tests can fake it). */
+interface AniListApi {
+    suspend fun byIds(ids: Collection<Int>): List<SeriesRecord>
+    suspend fun byMalIds(malIds: Collection<Int>): List<SeriesRecord>
+    suspend fun search(query: String, limit: Int = 10): List<SeriesRecord>
+    suspend fun krByPopularity(maxEntries: Int = 5000, progress: (Int) -> Unit = {}): List<SeriesRecord>
+    suspend fun krNewest(maxEntries: Int = 1000, progress: (Int) -> Unit = {}): List<SeriesRecord>
+}
+
 /** AniList GraphQL. Assumes 30 req/min unless the server's headers allow more. */
 class AniListClient(
     private val http: CachedHttp,
     private val limiter: RateLimiter = RateLimiter(2_100),
     private val ttlMs: Long = 20 * HOUR,
     private val log: (String) -> Unit = {},
-) {
-    suspend fun byIds(ids: Collection<Int>): List<SeriesRecord> =
+) : AniListApi {
+    override suspend fun byIds(ids: Collection<Int>): List<SeriesRecord> =
         ids.distinct().chunked(50).flatMap { page("media(id_in: \$ids, type: MANGA)", "\$ids: [Int]", ids = it) }
 
-    suspend fun byMalIds(malIds: Collection<Int>): List<SeriesRecord> =
+    override suspend fun byMalIds(malIds: Collection<Int>): List<SeriesRecord> =
         malIds.distinct().chunked(50).flatMap { page("media(idMal_in: \$ids, type: MANGA)", "\$ids: [Int]", ids = it) }
 
-    suspend fun search(query: String, limit: Int = 10): List<SeriesRecord> =
+    override suspend fun search(query: String, limit: Int): List<SeriesRecord> =
         page("media(search: \$q, type: MANGA, sort: SEARCH_MATCH)", "\$q: String", q = query, perPage = limit)
 
     /** Most popular Korean manga. AniList refuses to page past 5000 entries. */
-    suspend fun krByPopularity(maxEntries: Int = 5000, progress: (Int) -> Unit = {}): List<SeriesRecord> =
+    override suspend fun krByPopularity(maxEntries: Int, progress: (Int) -> Unit): List<SeriesRecord> =
         krList("POPULARITY_DESC", maxEntries, progress)
 
     /** Newest Korean entries, so brand-new series are picked up even before they're popular. */
-    suspend fun krNewest(maxEntries: Int = 1000, progress: (Int) -> Unit = {}): List<SeriesRecord> =
+    override suspend fun krNewest(maxEntries: Int, progress: (Int) -> Unit): List<SeriesRecord> =
         krList("ID_DESC", maxEntries, progress)
 
     private suspend fun krList(sort: String, maxEntries: Int, progress: (Int) -> Unit): List<SeriesRecord> {
