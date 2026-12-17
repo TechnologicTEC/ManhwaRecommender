@@ -3,6 +3,7 @@
     <style name="Theme.ManhwaRec" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window</item>
     </style>
-    <color name="window">#FFFBFEFF</color>
-    <color name="icon_bg">#FF3F51B5</color>
+    <!-- v2 "Paper" background, shown for a moment before the first frame. -->
+    <color name="window">#FFF4EFE6</color>
+    <color name="icon_bg">#FF9C3D24</color>
 </resources>
