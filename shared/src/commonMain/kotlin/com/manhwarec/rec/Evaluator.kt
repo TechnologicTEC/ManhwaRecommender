@@ -45,13 +45,15 @@ fun evaluate(
     repeat(folds) { fold ->
         val hidden = positives.shuffled(rnd).take(hideN)
         val hiddenIds = hidden.mapNotNull { it.anilistId }.toSet()
+        // Nothing to hide (no series you liked in the catalogue): every rate is 0, not 0 / 0.
+        val n = hiddenIds.size.coerceAtLeast(1)
         val visible = library.filter { it.anilistId !in hiddenIds }
         val ranking = recommender.recommend(visible, emptySet(), limit = Int.MAX_VALUE, explain = false).items.map { it.series.anilistId }
-        hit20 += ranking.take(20).count { it in hiddenIds }.toDouble() / hiddenIds.size
-        hit50 += ranking.take(50).count { it in hiddenIds }.toDouble() / hiddenIds.size
+        hit20 += ranking.take(20).count { it in hiddenIds }.toDouble() / n
+        hit50 += ranking.take(50).count { it in hiddenIds }.toDouble() / n
         val baseline = ranking.sortedByDescending { popularity[it] ?: 0 }
-        base20 += baseline.take(20).count { it in hiddenIds }.toDouble() / hiddenIds.size
-        base50 += baseline.take(50).count { it in hiddenIds }.toDouble() / hiddenIds.size
+        base20 += baseline.take(20).count { it in hiddenIds }.toDouble() / n
+        base50 += baseline.take(50).count { it in hiddenIds }.toDouble() / n
         val pos = ranking.withIndex().associate { it.value to it.index }
         hiddenIds.forEach { id -> pos[id]?.let { pctSum += 1.0 - it.toDouble() / (ranking.size - 1).coerceAtLeast(1); pctN++ } }
         progress(fold + 1, total)
@@ -116,8 +118,8 @@ fun tuneWeights(
         var h20 = 0.0; var h50 = 0.0
         for ((matrix, isHidden, n) in foldData) {
             val (top20, top50) = hiddenInTop(matrix, isHidden, wv)
-            h20 += top20.toDouble() / n
-            h50 += top50.toDouble() / n
+            h20 += top20.toDouble() / n.coerceAtLeast(1)
+            h50 += top50.toDouble() / n.coerceAtLeast(1)
         }
         TuneResult(w, h20 / folds, h50 / folds)
     }.sortedByDescending { it.objective }

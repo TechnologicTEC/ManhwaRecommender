@@ -238,6 +238,10 @@ class EvalCmd : MrCommand("eval", "Holdout test: hide some series you liked and 
         echo("Running $folds folds...")
         val r = evaluate(rec, library, eligible, popularity, cfg, folds)
         echo("")
+        if (r.eligiblePositives == 0) {
+            echo("Nothing to test yet: none of the series you're reading, finished or rated 6+ are in the catalogue. Run mr import, then mr sync.")
+            return
+        }
         echo("Positive series usable for the test: ${r.eligiblePositives}; hidden per fold: ${r.hiddenPerFold}")
         echo("Hidden series found in top 20:  recommender %5.1f%%   popularity-only %5.1f%%".format(r.hitRate20 * 100, r.baselineHitRate20 * 100))
         echo("Hidden series found in top 50:  recommender %5.1f%%   popularity-only %5.1f%%".format(r.hitRate50 * 100, r.baselineHitRate50 * 100))

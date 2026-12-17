@@ -40,6 +40,14 @@ class EvaluatorTest {
         }
     }
 
+    @Test fun anEmptyLibraryGivesZerosNotNaN() {
+        val catalog = (1..30).map { mk(it, "Action", "Murim", popularity = 100 + it) }
+        val r = evaluate(Recommender(catalog), emptyList(), catalog.map { it.anilistId }.toSet(),
+            catalog.associate { it.anilistId to (it.record.popularity ?: 0) }, folds = 2)
+        assertEquals(0, r.eligiblePositives)
+        listOf(r.hitRate20, r.hitRate50, r.baselineHitRate20, r.baselineHitRate50).forEach { assertEquals(0.0, it, r.toString()) }
+    }
+
     @Test fun tuningNeedsEnoughSeriesYouLiked() {
         val murim = (1..40).map { mk(it, "Action", "Murim", popularity = 100 + it) }
         val romance = (100..159).map { mk(it, "Romance", "Workplace", popularity = 10_000 + it) }
