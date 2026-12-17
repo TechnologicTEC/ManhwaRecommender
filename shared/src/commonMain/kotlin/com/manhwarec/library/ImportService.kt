@@ -253,6 +253,6 @@ class ReviewService(
 suspend fun UserDatabase.manualChoices(): Map<String, Int> {
     val manualKeys = library().allIds().filter { it.resolvedBy == "manual" && it.anilistId != null }.associate { it.seriesKey to it.anilistId!! }
     return library().allTitles().filter { it.source == "mangafire" && it.seriesKey in manualKeys }
-        .associate { it.normalised to manualKeys.getValue(it.seriesKey) }
+        .associate { IdResolver.manualKey(it.title) to manualKeys.getValue(it.seriesKey) }
 }
 

@@ -54,6 +54,28 @@ class IdResolverTest {
         assertEquals(setOf(1, 2, null), review.candidates.map { it.anilistId }.toSet())
     }
 
+    @Test fun aTitleMatchIsNotAcceptedWhenTheRowsMalLinkSaysOtherwise() = runTest {
+        // MAL 999 isn't on AniList, so the row falls through to a title match: Alpha Knight is MAL 101.
+        val r = resolver().resolve(listOf(row("Alpha Knight", mal = 999))).single()
+        val review = assertIs<Resolution.NeedsReview>(r.resolution)
+        assertEquals(ReviewReason.CONFLICT, review.reason)
+        assertEquals(1, review.candidates.first().anilistId)
+    }
+
+    @Test fun aMangaDexMappingIsNotAcceptedWhenTheRowsMalLinkSaysOtherwise() = runTest {
+        val md = listOf(MdLinkEntity("u", 1, null, muAlpha.seriesId, "Alpha Knight"))
+        val r = resolver(md).resolve(listOf(row("Alpha Knight", mal = 999, muSlug = "aaa"))).single()
+        assertEquals(ReviewReason.CONFLICT, assertIs<Resolution.NeedsReview>(r.resolution).reason)
+    }
+
+    @Test fun aTitleMatchWithoutContradictingLinksIsStillAccepted() = runTest {
+        val md = listOf(MdLinkEntity("u", 1, null, muAlpha.seriesId, "Alpha Knight"))
+        val r = resolver(md).resolve(listOf(row("Alpha Knight", muSlug = "aaa"))).single()
+        assertEquals(ResolvedVia.VIA_MANGADEX, assertIs<Resolution.Resolved>(r.resolution).via)
+        val fuzzy = resolver().resolve(listOf(row("Alpha Knight"))).single()
+        assertEquals(ResolvedVia.FUZZY, assertIs<Resolution.Resolved>(fuzzy.resolution).via)
+    }
+
     @Test fun mismatchedTitlesAcrossSitesIsAConflict() = runTest {
         val r = resolver().resolve(listOf(row("Beta Mage", al = 2, muSlug = "aaa"))).single()
         assertEquals(ReviewReason.CONFLICT, assertIs<Resolution.NeedsReview>(r.resolution).reason)

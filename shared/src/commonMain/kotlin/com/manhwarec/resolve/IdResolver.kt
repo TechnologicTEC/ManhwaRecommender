@@ -81,7 +81,7 @@ class IdResolver(
     private val muLookup: suspend (Long) -> MuSeries?,
     private val md: MdIndex,
     private val titleIndex: TitleIndex,
-    /** Earlier manual choices: normalised MangaFire title -> AniList ID. */
+    /** Earlier manual choices: [manualKey] of the MangaFire title -> AniList ID. Used only when the row's own links don't settle it. */
     private val manual: Map<String, Int> = emptyMap(),
     private val log: (String) -> Unit = {},
     /** MangaUpdates title search, to offer MangaUpdates-only matches for rows AniList doesn't know. */
@@ -130,21 +130,22 @@ class IdResolver(
     }
 
     private suspend fun resolveOne(row: CsvRow, l: RowLinks, mu: MuSeries?, byMal: Map<Int, SeriesRecord>): Resolution {
-        manual[normalizeTitle(row.title)]?.let { id -> record(id)?.let { return Resolution.Resolved(it, ResolvedVia.MANUAL, 1.0) } }
-
+        // The row's own AniList link, else its MAL link. When the links agree, that's the series, whatever
+        // was answered earlier for some other row with a similar title.
         val alRec = l.al?.let { recCache[it] }
-        if (alRec != null) {
-            val problems = crossCheck(alRec, row, l, mu)
-            return if (problems.isEmpty()) Resolution.Resolved(alRec, ResolvedVia.LINK, 1.0)
-            else Resolution.NeedsReview(ReviewReason.CONFLICT, problems.joinToString("; "), conflictCandidates(alRec, row, l, mu))
+        val malRec = if (alRec == null) l.mal?.let { byMal[it] } else null
+        val linked = alRec ?: malRec
+        val problems = linked?.let { crossCheck(it, row, l, mu) }.orEmpty()
+        if (linked != null && problems.isEmpty()) {
+            return if (alRec != null) Resolution.Resolved(alRec, ResolvedVia.LINK, 1.0) else Resolution.Resolved(linked, ResolvedVia.VIA_MAL, 0.98)
         }
-        val brokenAl = if (l.al != null) "AniList link ${l.al} doesn't exist. " else ""
 
-        val malRec = l.mal?.let { byMal[it] }
-        if (malRec != null) {
-            val problems = crossCheck(malRec, row, l, mu)
-            return if (problems.isEmpty()) Resolution.Resolved(malRec, ResolvedVia.VIA_MAL, 0.98)
-            else Resolution.NeedsReview(ReviewReason.CONFLICT, brokenAl + problems.joinToString("; "), conflictCandidates(malRec, row, l, mu))
+        // Your answer at an earlier review of this row (its links were missing or disagreed).
+        manual[manualKey(row.title)]?.let { id -> record(id)?.let { return Resolution.Resolved(it, ResolvedVia.MANUAL, 1.0) } }
+
+        val brokenAl = if (l.al != null && alRec == null) "AniList link ${l.al} doesn't exist. " else ""
+        if (linked != null) {
+            return Resolution.NeedsReview(ReviewReason.CONFLICT, brokenAl + problems.joinToString("; "), conflictCandidates(linked, row, l, mu))
         }
 
         if (l.mu != null) {
@@ -153,7 +154,10 @@ class IdResolver(
                 val rec = record(als.single())
                 if (rec != null) {
                     val score = bestSimilarity(mu?.allTitles ?: listOf(row.title), rec.titles.all() + row.title)
-                    if (score >= TITLE_AGREEMENT) return Resolution.Resolved(rec, ResolvedVia.VIA_MANGADEX, 0.95)
+                    // MangaDex's pairing is trusted only if the row's other links don't contradict it.
+                    if (score >= TITLE_AGREEMENT && crossCheck(rec, row, l, mu).isEmpty()) {
+                        return Resolution.Resolved(rec, ResolvedVia.VIA_MANGADEX, 0.95)
+                    }
                 }
             }
         }
@@ -172,12 +176,17 @@ class IdResolver(
         val cands = local + searched.filter { r -> bestSimilarity(queries, r.titles.all()) >= 0.7 }.map { MatchCandidate(SeriesKey.anilist(it.anilistId), listOf(it.displayTitle) + it.titles.all()) }
         val result = bestMatch(queries, cands)
         var yearNote = ""
+        var linkProblems = emptyList<String>()
         if (result.confident) {
             val id = SeriesKey.anilistIdOf(result.best!!.key)
             val rec = id?.let { record(it) }
             val clash = rec?.let { yearClash(row, mu, it) }
-            if (rec != null && clash == null) return Resolution.Resolved(rec, ResolvedVia.FUZZY, result.score)
+            // A title match never outranks the row's links: a MAL or MangaUpdates link that points
+            // elsewhere means this is a different series with the same name.
+            linkProblems = if (rec != null && clash == null) crossCheck(rec, row, l, mu) else emptyList()
+            if (rec != null && clash == null && linkProblems.isEmpty()) return Resolution.Resolved(rec, ResolvedVia.FUZZY, result.score)
             if (clash != null) yearNote = " $clash"
+            if (linkProblems.isNotEmpty()) yearNote += " Title matches \"${rec!!.displayTitle}\", but: ${linkProblems.joinToString("; ")}."
         }
         val review = result.ranked.take(5).mapNotNull { (c, score) ->
             val id = SeriesKey.anilistIdOf(c.key) ?: return@mapNotNull null
@@ -196,6 +205,7 @@ class IdResolver(
                 }
         }
         val reason = when {
+            linkProblems.isNotEmpty() -> ReviewReason.CONFLICT
             result.ranked.isEmpty() && review.isNotEmpty() && review.none { it.anilistId != null } -> ReviewReason.NOT_ON_ANILIST
             !l.hasAny -> ReviewReason.NO_LINKS
             else -> ReviewReason.LOW_CONFIDENCE
@@ -279,6 +289,13 @@ class IdResolver(
     companion object {
         /** Minimum title agreement between two sites before their link pairing is trusted. */
         const val TITLE_AGREEMENT = 0.80
+
+        /**
+         * How an earlier answer is remembered: the row's MangaFire title exactly (ignoring case and outer
+         * spaces). Not the looser [normalizeTitle], which drops "(2025)" and "The " and would carry an
+         * answer about a remake over to the original.
+         */
+        fun manualKey(mangafireTitle: String): String = mangafireTitle.trim().lowercase()
         private val YEAR_SUFFIX = Regex("""\s*[(\[]\s*(\d{4})\s*[)\]]\s*$""")
         private fun fmt(d: Double) = ((d * 100).toInt() / 100.0).toString()
     }

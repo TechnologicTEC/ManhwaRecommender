@@ -24,6 +24,9 @@ class ImportServiceTest {
     private val anilist = FakeAniList(emptyList(), emptyList(), listOf(
         SeriesRecord(1, titles = SeriesTitles(english = "Alpha Knight"), country = "KR"),
         SeriesRecord(2, titles = SeriesTitles(english = "Beta Mage"), country = "KR"),
+        // An original and its remake: same title, different series.
+        SeriesRecord(3, titles = SeriesTitles(english = "Gamma Rogue"), country = "KR"),
+        SeriesRecord(4, titles = SeriesTitles(english = "Gamma Rogue"), country = "KR"),
     ))
     /** Built fresh before each import, with earlier manual choices, as the app and CLI do. */
     private suspend fun resolver() = IdResolver(anilist, { null }, MdIndex(emptyList()), TitleIndex(emptyMap()), db.manualChoices())
@@ -122,6 +125,32 @@ class ImportServiceTest {
         val report = import(row(2, "Beta Mage", 2, 3, folder = "Favourite"))
         assertEquals(1, report.review)
         assertEquals("UNKNOWN_STATUS", reviews.open().single().reason)
+    }
+
+    @Test fun aRememberedAnswerNeverOverridesAnotherRowsOwnLinks() = runTest {
+        // The remake's row has no links and two series share its title, so you pick it yourself.
+        val remake = row(2, "Gamma Rogue (2025)", null, 3)
+        assertEquals(1, import(remake).review)
+        reviews.apply(reviews.open().single(), ReviewChoice.Pick(4))
+
+        // The original's row links to series 3. Its title differs from the remake's only by the year.
+        val original = row(3, "Gamma Rogue", 3, 40)
+        val report = import(remake, original)
+        assertEquals(1, report.added)
+        assertEquals(0, report.review)
+        assertEquals(40, db.library().get("al:3")!!.chaptersRead)
+        assertEquals(3, db.library().get("al:4")!!.chaptersRead)
+    }
+
+    @Test fun aRememberedAnswerStillAppliesToItsOwnRow() = runTest {
+        val remake = row(2, "Gamma Rogue (2025)", null, 3)
+        import(remake)
+        reviews.apply(reviews.open().single(), ReviewChoice.Pick(4))
+
+        val again = import(remake.copy(chapters = 7))
+        assertEquals(0, again.review)
+        assertEquals(1, again.raised)
+        assertEquals(7, db.library().get("al:4")!!.chaptersRead)
     }
 
     @Test fun aRowYouKeptAsMangaUpdatesOnlyIsNotAskedAboutAgain() = runTest {
