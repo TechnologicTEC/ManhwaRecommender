@@ -1,0 +1,31 @@
+# Personal reading history — never commit
+data/import/
+*.csv
+*.db
+*.db-shm
+*.db-wal
+*.db.gz
+*.sqlite
+
+# Gradle / Kotlin / Android
+.gradle/
+build/
+.kotlin/
+local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDEs / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Claude Code local settings
+.claude/settings.local.json

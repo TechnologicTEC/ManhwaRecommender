@@ -1,0 +1,224 @@
+# Manhwa Recommender — Plan
+
+## Context
+A personal, sideloaded Android app that recommends Korean manhwa you haven't read, based on your MangaFire reading history. Titles and chapter counts in that history are unreliable, so identity comes from AniList/MAL/MangaUpdates IDs, chapter counts get almost no weight, and the app's library becomes the master copy after the first import. Recommendations are explainable (taste profile + quality/popularity priors + AniList community recs + momentum), validated on your own history before anything heavier.
+
+### Decisions you made in this session
+- Recommend **Korean manhwa only** (AniList `countryOfOrigin = KR`). Non-KR titles you read still shape your taste. Country is a config value so manhua/manga can be added later.
+- **Plan to Read** is a 5th editable status; it's excluded from recommendations and has **no taste weight**.
+- Repo is **public** (unlimited GitHub Actions minutes). Your CSV and library are never committed: `data/import/` is git-ignored.
+- Ratings are **1–10**.
+- Re-import **raises chapters read if the export is higher, even after a manual edit**; it never lowers them, and never touches status, rating or any other field of an existing series.
+- Git: commits and PRs carry **no Claude / Claude Code attribution** of any kind.
+
+### MangaFire export format (personal exports live in git-ignored `data/import/`)
+- Columns: `title, chapter, folder, url_mal, url_al, url_mu` — status is in `folder`; `chapter` is always an integer.
+- `folder` values, exact strings: `Reading`, `Completed`, `On-Hold`, `Dropped`, `Plan to Read`.
+- Mapping: `Reading→READING`, `Completed→COMPLETED`, `On-Hold→ON_HOLD`, `Dropped→DROPPED`, `Plan to Read→PLAN_TO_READ`. Any other value → review list, never guessed.
+- Link formats: `https://anilist.co/manga/<int>`, `https://myanimelist.net/manga/<int>`, `https://mangaupdates.com/series/<base36 slug>`.
+- **Verified:** the MangaUpdates slug decoded from base36 *is* the API `series_id` (tested against the live API).
+- Some rows lack an AniList link, a few lack MAL, and occasionally a row has no links at all.
+- Many rows show 0 chapters read, including Completed ones. Confirms "chapters read" can't be trusted.
+- Completed titles are few and there are no ratings yet → the holdout test must also use Reading titles (see Recommender).
+
+---
+
+## 1. Tech stack
+
+| Choice | Why | Rejected alternative |
+|---|---|---|
+| **Kotlin everywhere**, one Gradle repo | One language for the CLI, the nightly job and the Android app; the recommender and matcher are written once and shared. | Python pipeline + Kotlin app — would duplicate the recommender and matcher in two languages. |
+| **Kotlin Multiplatform `:shared` module** (Android + JVM targets) | Lets the Phase 1 CLI on your PC run the exact code the phone will run. | Plain Android library — couldn't run from the command line. |
+| **Jetpack Compose + Material 3** | Google's current, best-documented Android UI toolkit. | XML Views — more code, older. Flutter/React Native — extra runtime for an Android-only app. |
+| **Room (KMP) + BundledSQLiteDriver** | Google's SQLite library; works on Android and JVM desktop with the same DAOs and same SQLite version. | SQLDelight — good, but Room is more mainstream on Android. |
+| **Ktor client + kotlinx.serialization** | Multiplatform HTTP/JSON; works in CLI and app. AniList GraphQL sent as plain query strings. | Retrofit (JVM/Android only); Apollo Kotlin (codegen overhead for ~6 queries). |
+| **kotlin-csv** | Small multiplatform CSV parser that handles quoted commas ("66,666 Years…"). | Hand-rolled split — breaks on quotes. |
+| **Own fuzzy matcher** (normalise + token-set ratio + Jaro-Winkler, ~150 lines, unit-tested) | Exactly the scoring we need, explainable confidence, no JVM-only dep. | FuzzyWuzzy-JVM (JVM-only), Lucene (overkill). |
+| **WorkManager** | Standard way to run the nightly catalogue download on the phone (Wi-Fi only). | AlarmManager — no network/battery constraints. |
+| **GitHub Actions cron** (free, public repo) | Reliable nightly scheduler, visible logs I can read with `gh run view`, no extra account. | Supabase/Cloudflare cron — another service; free Supabase projects pause when idle. Phone-side crawling — Android kills long background jobs and history would gap. |
+| **GitHub Release assets** for the catalogue + history DB | Free hosting for a few-MB SQLite file the phone downloads; up to 2 GB per file. | Hosted DB (Supabase/Turso) — the phone would need the network for every query. |
+| **Coil** (covers), **Vico** (trend chart), **Navigation-Compose** | Mainstream Compose-native libraries. | MPAndroidChart — View-based. |
+| **Manual dependency wiring** (no DI framework) | App is small; less magic to debug. | Hilt — boilerplate for one user. |
+| **Kotest/JUnit** + fixture CSVs | Fast JVM tests for import, matching, merge rules and scoring. | Instrumented tests only — slow. |
+
+Cost: **everything above is free.** I found nothing paid that's worth adding.
+
+Machine setup (Phase 0): Android SDK is already installed at `%LOCALAPPDATA%\Android\Sdk`; `gh` is logged in. No `java` on PATH — I'll use Android Studio's bundled JDK if present, otherwise install Temurin JDK 21 (free).
+
+## 2. Components
+
+**Repo layout**
+```
+shared/   KMP module: models, CSV import, ID extraction, matching, API adapters, Room schema, recommender, explanations
+cli/      JVM app: `import`, `fetch`, `recommend`, `eval`, `refresh` (nightly job entry point)
+app/      Android app (Compose UI, WorkManager)
+.github/workflows/nightly.yml
+docs/     plan.md, architecture.md
+data/import/   your CSVs — git-ignored
+```
+
+| Component | Responsibility |
+|---|---|
+| **CsvImporter** | Parse export; map `folder` to status; reject/flag unknown values. |
+| **LinkParser** | Extract AL/MAL/MU IDs from URLs; base36-decode MU slug. |
+| **IdResolver** | Turn a row into one AniList ID or a review item. Cross-checks links (AniList `idMal` vs MAL link; MU titles/type vs AniList titles/country; MangaDex `links` triplet as tie-breaker). Fills missing AL via MAL → AniList `idMal`, MU → MangaDex mapping, then fuzzy title search. |
+| **TitleIndex / FuzzyMatcher** | Normalise titles (case, punctuation, "(2025)", "The", romanisation variants), score against every stored alias, return confidence + runner-up margin. |
+| **ReviewQueue** | Holds doubtful/conflicting rows with candidates; you confirm, pick, search manually or skip. |
+| **LibraryRepository** | Your library (master copy): add/edit/remove, ratings, status, chapters; merge rules for re-import; tombstones for removed series. |
+| **Source adapters** (common `SeriesSource` interface: `fetchByIds`, `listCatalogue`, `fetchStats`, `healthCheck`) | `AniListSource`, `MangaUpdatesSource`, `MangaDexSource`. Future scrapers implement the same interface and are optional. |
+| **RateLimiter** | Per-source token bucket + reads `X-RateLimit-Remaining`/`Retry-After`; AniList assumed **30 req/min**, MU ~1 req/s, MangaDex well under its limits. Retries with backoff; caches responses. |
+| **CatalogueBuilder** (nightly, on Actions) | Pull all KR manga from AniList; map MU/MangaDex IDs; fetch stats; write a dated snapshot; compute 7/30-day deltas; publish `catalog.db.gz`. |
+| **CatalogueSync** (phone, WorkManager) | Download the new catalogue when it changes (Wi-Fi), swap atomically. Your library DB is a separate file and never touched. |
+| **Recommender** | Taste profile → candidate scores → top 20 overall / per genre with filters; reason strings. Pure function, runs in <1 s on the phone. |
+| **Evaluator** | Holdout test on your history; prints hit-rate vs popularity baseline. |
+| **UI screens** | For You, By Genre, Series Detail (cover, synopsis, genres, stats, trend chart), My Library (filter/sort/edit), Rate Finished (swipe + 1–10 + skip), Import (summary + review list), Settings (refresh now, export backup). |
+
+## 3. Data flow
+(Also in `docs/architecture.md`.)
+
+```mermaid
+flowchart TD
+    subgraph Phone["Android phone (personal data never leaves it)"]
+        CSV[MangaFire CSV] --> P[CsvImporter + LinkParser]
+        P --> R{IdResolver: links agree?}
+        R -- "yes / derivable" --> LIB[(user.db: library, ratings, titles, feedback)]
+        R -- "missing links" --> FZ[FuzzyMatcher vs all stored titles]
+        FZ -- "high confidence" --> LIB
+        FZ -- "doubtful" --> RQ[Review list]
+        R -- "links conflict" --> RQ
+        RQ -- "you confirm / pick" --> LIB
+        UI[Library screen: add / edit / rate / remove] <--> LIB
+        LIB -- "library series metadata" --> AL1[AniList by id, batched]
+        AL1 --> LIB
+        CAT[(catalog.db: series, aliases, stats, deltas, trend)] --> REC[Recommender]
+        LIB --> REC
+        FB[Not interested / Add to library] --> LIB
+        REC --> FY[For You top 20 + reasons]
+        REC --> BG[By Genre top 20 + reasons]
+        WM[WorkManager nightly + Refresh now] --> CAT
+    end
+    subgraph Cloud["GitHub Actions nightly (public data only)"]
+        AL[AniList GraphQL: KR catalogue, tags, recs, popularity] --> CB[CatalogueBuilder]
+        MU[MangaUpdates API: bayesian, ranks, lists, aliases] --> CB
+        MD[MangaDex API: follows, rating, AL/MU/MAL links] --> CB
+        SC[Optional scrapers - none needed yet] -.-> CB
+        CB --> SNAP[(history.db: dated daily snapshots)]
+        SNAP --> DLT[7 / 30-day deltas + 90-day trend arrays]
+        DLT --> PUB[catalog.db.gz on GitHub Release]
+    end
+    PUB --> WM
+```
+
+## 4. Database schema
+
+Two SQLite files on the phone, plus `history.db` on the server.
+
+**`user.db` (phone, master copy, backed up)**
+- `library_entry` — `anilist_id PK` (or provisional key, see risks), `status` (READING/COMPLETED/ON_HOLD/DROPPED/PLAN_TO_READ), `chapters_read`, `rating` (1–10, nullable), `status_source`/`chapters_source` (`import`/`user`), `added_at`, `updated_at`, `rating_updated_at`, `notes`
+- `library_tombstone` — `anilist_id`, `removed_at` (removed series are not re-added by re-import; the import summary lists them with "restore")
+- `series_ids` — `anilist_id PK`, `mal_id`, `mu_series_id`, `mu_slug`, `mangadex_uuid`, `resolved_by` (link/derived/fuzzy/manual), `confidence`
+- `series_title` — `anilist_id`, `title`, `normalised`, `source` (anilist_english/romaji/native/synonym, mu_associated, mangafire), `is_display`
+- `series_meta_cache` — library series' genres, tags (+rank), country, chapters, status, cover (so non-KR/library-only series work without the catalogue)
+- `import_run` — `id`, `file_name`, `file_hash`, `imported_at`, counts (added/raised/skipped/review)
+- `import_row` — `run_id`, raw row JSON, `outcome`, `anilist_id`, `message`
+- `review_item` — `id`, `run_id`, `raw_title`, `reason` (no_links/conflict/low_confidence/unknown_status), `candidates_json` (id, titles, score), `resolved_anilist_id`, `resolved_at`
+- `feedback` — `anilist_id`, `kind` (NOT_INTERESTED / ADDED_FROM_REC), `created_at`
+
+**`catalog.db` (phone, read-only, replaced nightly; built by Actions)**
+- `series` — `anilist_id PK`, `display_title`, `country`, `format`, `status`, `chapters`, `start_date`, `is_adult`, `cover_url`, `synopsis`, `genres_json`, `updated_at`
+- `series_tag` — `anilist_id`, `tag_id`, `tag_name`, `rank` (0–100), `is_spoiler`
+- `series_title` — same shape as above (all AniList + MU alias titles) → used by in-app search and fuzzy matching
+- `series_xref` — `anilist_id`, `mal_id`, `mu_series_id`, `mangadex_uuid`, `mapping_confidence`
+- `community_rec` — `from_anilist_id`, `to_anilist_id`, `rating` (AniList rec votes)
+- `stats_latest` — `anilist_id`, AniList `mean_score`, `popularity`, `favourites`, `trending`; MU `bayesian`, `votes`, `rank_week/month/year`, `old_rank_*`, `list_reading`; MangaDex `follows`, `bayesian`; `as_of`
+- `stats_delta` — `anilist_id`, `pop_7d_pct`, `pop_30d_pct`, `follows_7d_pct`, `follows_30d_pct`, `mu_rank_month_change`
+- `stats_trend` — `anilist_id`, `metric`, `points_json` (last 90 daily values for the chart)
+- `catalog_meta` — `built_at`, `schema_version`, source health flags
+
+**`history.db` (server only, append-only, in a GitHub Release)**
+- `snapshot` — `date`, `anilist_id`, every numeric stat above. PK (`date`, `anilist_id`).
+- `source_run` — `date`, `source`, `ok`, `items`, `errors`, `duration_s` (so a broken source is visible and its stats carried forward, not zeroed)
+- Weekly dated copy of `history.db` kept as a separate asset in case the rolling file is ever corrupted.
+
+## 5. Scheduled refresh and on-demand recompute
+
+**Nightly on GitHub Actions** (`cron: 0 18 * * *` UTC — overnight-ish; configurable):
+1. Download yesterday's `history.db`.
+2. AniList: page through `Page.media(type: MANGA, countryOfOrigin: KR)` 50 per request, including titles, synonyms, genres, tags+rank, stats, status, chapters, `idMal`, top recommendations. Paced for 30 req/min (honours headers if higher).
+3. MangaDex: page `originalLanguage[]=ko` to build the AL↔MU↔MAL map from `links` (verified to contain `al`, `mu`, `mal`); batch statistics (follows, bayesian).
+4. MangaUpdates: per-series `GET /v1/series/{id}` for rank positions/old positions, list counts, bayesian, associated names. Tiered: ongoing, new (<90 days), or top-N popular daily; the rest on a 7-day rotation. ~1 req/s.
+5. New KR series appear automatically because step 2 pulls the whole KR catalogue — no taste needed server-side, so your library never leaves the phone.
+6. Write today's snapshot, compute deltas/trends, build `catalog.db`, gzip, replace the `catalog-latest` release asset, upload `history.db`.
+7. If a source fails: mark it in `source_run`/`catalog_meta`, carry forward its last good numbers, still publish. The job fails loudly only if AniList fails.
+
+**On the phone:** WorkManager checks once a night (Wi-Fi, battery not low) and downloads only if `built_at` changed. Settings has **Refresh data now**.
+
+**Recompute on-device — why it's better here:** scoring a few thousand candidates is sub-second on a phone, so recommendations recompute instantly whenever you edit the library, rate, mark "Not interested" or add a title. There's nothing to trigger server-side: the server only produces public stats, and your library never has to be uploaded. The "Refresh data now" button covers fresh stats.
+
+**Backup:** `user.db` is included in Android Auto Backup (Google Drive, free), plus **Export / Import library (JSON)** in Settings.
+
+## 6. Recommender (start simple, explainable)
+
+**Library weight per series** (config file, tuned by the eval):
+- Rated: `w = (rating − 5.5) / 4.5 × 2.0` → about −2 … +2. Dominant signal; status adds only ±0.1.
+- Unrated: Completed **+1.0** (regardless of chapters), Reading **+0.8**, On-hold **+0.1**, Plan to Read **0**, Dropped **−0.8**.
+- Dropped depth nudge: at most ±0.1, only when chapters > 0 and the total is known; 0 chapters means "unknown", never "dropped immediately".
+- Chapters read otherwise unused. Nothing is inferred from low/zero counts.
+
+**Candidate score** (each part normalised 0–1, weighted sum):
+1. **Taste match** — taste vector over genres + tags (tag weight = AniList rank/100, IDF-scaled so ubiquitous tags like "Male Protagonist" don't dominate), positive and negative parts; cosine with candidate.
+2. **Nearest favourites** — similarity to your top positively weighted series → "similar to X and Y you finished/are reading".
+3. **Community recs** — AniList rec edges from your library, weighted by your `w` and rec votes.
+4. **Quality prior** — blend of AniList mean score, MU Bayesian (vote-count aware), MangaDex Bayesian.
+5. **Popularity prior** — log popularity, small weight.
+6. **Momentum** — 30-day popularity/follows growth percentile; MU's `old_position` gives momentum from day one before our own history builds up.
+
+**Exclusions:** anything in library (any status), tombstoned or "Not interested", non-KR, adult (setting, off by default), plus your filters (ongoing/completed, min chapters).
+
+**By Genre:** AniList's top-level genres only. Picker ordered by how much of your positively weighted history is in each genre. Multiple genres = series must have **all** selected genres, with a "match any" toggle. Tags rank results behind the scenes only.
+
+**Reasons:** built from the top contributing parts, e.g. "Similar to X and Y you're reading · AniList users who liked Z recommend it · popularity up 18% this month".
+
+**Evaluation before anything heavier** (`cli eval`): hide a random 20% of positive titles (Completed + Reading, since Completed alone is too few), rebuild the profile from the rest, check how many hidden titles land in the top 20/50 (hit-rate), repeat 10×, compare against a popularity-only baseline; also check Dropped titles rank low. Weights are tuned to beat the baseline. Only if this plateaus do we consider heavier models.
+
+## 7. Risks and unknowns
+- **Missing links** (some rows lack AL; some have none): derive via MAL→AniList, MU→MangaDex map, then fuzzy search; otherwise review list.
+- **Conflicting links**: detected by `idMal` mismatch, MU title/type mismatch, or MangaDex triplet disagreement → review list with both candidates. Never guessed.
+- **Series not on AniList at all** (new webtoons): stored under a provisional key (`mu:<id>`) and flagged; upgraded to the AniList ID when AniList adds it. This is the one exception to "AniList ID is the key".
+- **Title mismatches**: every alias stored; search and fuzzy matching use all of them; auto-accept only at high confidence *and* a clear margin over the runner-up (thresholds set using the rows that do have links as a test set).
+- **Unreliable chapter counts**: minimal weight; raise-only merges; no inference from 0.
+- **Rate limits**: AniList degraded to 30 req/min (headers may misreport); burst limiter; MU undocumented limits — go ~1 req/s; all responses cached; nightly job sized to fit comfortably in Actions' 6-hour limit.
+- **API changes**: adapters behind one interface, DTO parsing tolerant of unknown fields, a contract test per source run nightly; a failing source degrades to stale data, not a broken app.
+- **Scrapers**: **no gap found yet** — the three APIs cover titles, aliases, genres/tags, ratings, popularity, rankings, follows and community recs. MangaFire is not scraped. If a gap appears (named first), the scraper goes behind `SeriesSource`, checks robots.txt, caches, runs slowly, and is optional.
+- **Cold start (no ratings)**: status weights + community recs + priors carry it; Rate Finished flow adds ratings quickly. The library is mostly Reading, so "Reading" weight matters most early on.
+- **Momentum history**: our own 7/30-day deltas need 7/30 days of snapshots; MU rank changes bridge the gap.
+- **AniList KR catalogue size**: estimated low thousands; measured in Phase 1 to confirm download size and job time.
+- **Phone loses the library**: Auto Backup + JSON export.
+- **Public repo**: personal CSVs/DBs git-ignored; a pre-commit check refuses `data/import/*` and `*.db`.
+
+## 8. Phased build plan
+
+**Phase 0 — setup**: copy plan to `docs/`; `git init`; `.gitignore` (incl. `data/import/`); public repo via `gh repo create`; Gradle multi-module skeleton; JDK. Commits with no Claude attribution.
+
+**Phase 1 — command line (smallest usable thing)**
+- `cli import <csv>`: parse, resolve IDs, cross-check, fuzzy-match, write review items; print summary (added / derived / review).
+- `cli review`: resolve review items interactively in the terminal.
+- `cli fetch`: library metadata + a local KR catalogue build (same code as the nightly job, run once on your PC).
+- `cli recommend [--genre Action,Fantasy] [--ongoing] [--min-chapters 50]`: top 20 overall and top 20 for a genre, each with reasons.
+- `cli eval`: holdout results vs popularity baseline.
+- Tests: CSV parsing on your real export, base36 decoding, matcher thresholds, merge rules (raise-only chapters, never overwrite status/rating, tombstones).
+- **Done when:** you run two commands and get two top-20 lists with reasons, and eval beats the baseline.
+
+**Phase 2 — nightly pipeline**: `cli refresh` on GitHub Actions cron; snapshots in `history.db`; deltas/trends; publish `catalog.db.gz`; source-health reporting.
+
+**Phase 3 — Android app, data + library first**: app shell, Room `user.db`, catalogue download (WorkManager + Refresh now), Import screen with review list, **My Library** (add via search on any title, edit status/chapters/rating, remove, filter/sort by status/rating/recently updated), **Rate Finished** flow, JSON export/backup. Re-import merge rules on device.
+
+**Phase 4 — recommendation screens**: For You, By Genre (ordered picker), filters, reasons, Not interested / Add to library (pick status), Series Detail with popularity trend chart.
+
+**Phase 5 — polish and tuning**: re-run eval with your ratings, tune weights, empty/error states, release-signed APK for sideloading.
+
+## Verification
+- Unit tests (`./gradlew :shared:jvmTest`) for import, ID resolution, matcher, merge rules, scoring.
+- Phase 1: run `cli import` on your export → every row accounted for (accepted + review = total rows); spot-check the rows without an AniList link; `cli recommend` shows no library titles; `cli eval` prints hit-rate vs baseline.
+- Phase 2: manual `workflow_dispatch` run; check logs via `gh run view`; download the asset and inspect counts; second run shows deltas.
+- Phases 3–4: install the debug APK on an emulator/your phone; drive the flows with adb + screenshots (Android emulator QA); verify a re-import never changes an edited status/rating and only raises chapters.
