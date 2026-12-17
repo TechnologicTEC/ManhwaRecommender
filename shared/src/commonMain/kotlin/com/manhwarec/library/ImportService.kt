@@ -66,12 +66,22 @@ class ImportService(private val db: UserDatabase, private val log: (String) -> U
                 rowLog += ImportRowEntity(runId = runId, line = r.row.line, rawJson = rawJson, outcome = "left_out", seriesKey = null, message = null)
                 continue
             }
-            when (val res = r.resolution) {
+            // A row asked about only for its MangaFire status needs no answer when the series is already in
+            // your library (or you removed it): re-imports never change status, so it merges like any other.
+            val resolution = r.resolution.let { res ->
+                val known = (res as? Resolution.NeedsReview)?.statusOnly
+                val knownKey = known?.let { SeriesKey.anilist(it.record.anilistId) }
+                if (known != null && knownKey != null && (knownKey in tombstones || lib.get(knownKey) != null)) known else res
+            }
+            when (val res = resolution) {
                 is Resolution.Resolved -> {
                     val rec = res.record
                     val key = SeriesKey.anilist(rec.anilistId)
-                    val outcome = LibraryMerger.merge(lib.get(key), key in tombstones, key, rec.anilistId, r.links.mu,
-                        r.status!!, r.row.chapters, now)
+                    val existing = lib.get(key)
+                    // Status only matters for a new entry; without one this row is a series you removed.
+                    val status = r.status ?: existing?.let { e -> LibraryStatus.entries.firstOrNull { it.name == e.status } }
+                    val outcome = if (status == null) MergeOutcome.SkippedRemoved
+                        else LibraryMerger.merge(existing, key in tombstones, key, rec.anilistId, r.links.mu, status, r.row.chapters, now)
                     val label = when (outcome) {
                         is MergeOutcome.Added -> { lib.upsert(outcome.entry); added++; "added" }
                         is MergeOutcome.Raised -> {

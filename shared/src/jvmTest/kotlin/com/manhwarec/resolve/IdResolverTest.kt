@@ -86,7 +86,10 @@ class IdResolverTest {
 
     @Test fun unknownStatusGoesToReview() = runTest {
         val r = resolver().resolve(listOf(row("Alpha Knight", folder = "Favourite", al = 1))).single()
-        assertEquals(ReviewReason.UNKNOWN_STATUS, assertIs<Resolution.NeedsReview>(r.resolution).reason)
+        val review = assertIs<Resolution.NeedsReview>(r.resolution)
+        assertEquals(ReviewReason.UNKNOWN_STATUS, review.reason)
+        // the series itself was found, so a re-import can merge it without asking when it's already in the library
+        assertEquals(1, review.statusOnly?.record?.anilistId)
     }
 
     @Test fun duplicateRowGoesToReview() = runTest {

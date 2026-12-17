@@ -6,6 +6,7 @@ import com.manhwarec.db.DatabaseFactory
 import com.manhwarec.db.LibraryTombstoneEntity
 import com.manhwarec.importer.CsvRow
 import com.manhwarec.matching.TitleIndex
+import com.manhwarec.model.LibraryStatus
 import com.manhwarec.model.SeriesRecord
 import com.manhwarec.model.SeriesTitles
 import com.manhwarec.resolve.IdResolver
@@ -90,5 +91,36 @@ class ImportServiceTest {
         assertEquals(1, again.leftOut)
         assertEquals(0, again.review)
         assertEquals(20, db.library().get("al:1")!!.chaptersRead)
+    }
+
+    @Test fun anUnknownStatusRowYouAlreadyAnsweredIsNotAskedAboutAgain() = runTest {
+        val favourite = row(2, "Alpha Knight", 1, 10, folder = "Favourite")
+        assertEquals(1, import(favourite).review)
+        reviews.apply(reviews.open().single(), ReviewChoice.Pick(1, LibraryStatus.READING))
+
+        val same = import(favourite)
+        assertEquals(0, same.review)
+        assertEquals(1, same.unchanged)
+        assertEquals(emptyList(), reviews.open())
+
+        val more = import(favourite.copy(chapters = 15))
+        assertEquals(1, more.raised)
+        val alpha = db.library().get("al:1")!!
+        assertEquals(15, alpha.chaptersRead)
+        assertEquals("READING", alpha.status)
+    }
+
+    @Test fun anUnknownStatusIsNotAskedForASeriesAlreadyInTheLibrary() = runTest {
+        import(row(2, "Alpha Knight", 1, 10, folder = "Completed"))
+        val moved = import(row(2, "Alpha Knight", 1, 12, folder = "Favourite"))
+        assertEquals(0, moved.review)
+        assertEquals(1, moved.raised)
+        assertEquals("COMPLETED", db.library().get("al:1")!!.status)
+    }
+
+    @Test fun anUnknownStatusIsStillAskedForANewSeries() = runTest {
+        val report = import(row(2, "Beta Mage", 2, 3, folder = "Favourite"))
+        assertEquals(1, report.review)
+        assertEquals("UNKNOWN_STATUS", reviews.open().single().reason)
     }
 }

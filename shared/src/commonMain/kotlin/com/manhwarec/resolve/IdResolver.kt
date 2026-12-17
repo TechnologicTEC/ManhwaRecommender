@@ -54,7 +54,13 @@ data class ReviewCandidate(
 
 sealed interface Resolution {
     data class Resolved(val record: SeriesRecord, val via: ResolvedVia, val confidence: Double) : Resolution
-    data class NeedsReview(val reason: ReviewReason, val detail: String, val candidates: List<ReviewCandidate>) : Resolution
+    data class NeedsReview(
+        val reason: ReviewReason,
+        val detail: String,
+        val candidates: List<ReviewCandidate>,
+        /** For [ReviewReason.UNKNOWN_STATUS] only: the series the row did resolve to, when it was only the status that was missing. */
+        val statusOnly: Resolved? = null,
+    ) : Resolution
 }
 
 data class ResolvedRow(
@@ -116,7 +122,8 @@ class IdResolver(
                     is Resolution.Resolved -> listOf(candidate(res.record, row.title))
                     is Resolution.NeedsReview -> res.candidates
                 }
-                res = Resolution.NeedsReview(ReviewReason.UNKNOWN_STATUS, "MangaFire status \"${row.folder}\"", cands)
+                res = Resolution.NeedsReview(ReviewReason.UNKNOWN_STATUS, "MangaFire status \"${row.folder}\"", cands,
+                    statusOnly = res as? Resolution.Resolved)
             }
             ResolvedRow(row, l, muSeries, status, res)
         }
