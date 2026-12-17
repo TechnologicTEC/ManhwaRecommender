@@ -151,6 +151,9 @@ interface ImportDao {
     @Upsert suspend fun updateReview(item: ReviewItemEntity)
     @Query("SELECT * FROM review_item WHERE resolvedAt IS NULL AND dismissed = 0 ORDER BY id")
     suspend fun openReview(): List<ReviewItemEntity>
+    /** Items you answered with "Leave out". (A newer item replacing an older one also sets dismissed, but not resolvedAt.) */
+    @Query("SELECT * FROM review_item WHERE dismissed = 1 AND resolvedAt IS NOT NULL ORDER BY id")
+    suspend fun leftOut(): List<ReviewItemEntity>
 }
 
 @Database(

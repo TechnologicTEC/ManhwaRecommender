@@ -24,9 +24,12 @@ class ImportServiceTest {
         SeriesRecord(1, titles = SeriesTitles(english = "Alpha Knight"), country = "KR"),
         SeriesRecord(2, titles = SeriesTitles(english = "Beta Mage"), country = "KR"),
     ))
-    private fun resolver() = IdResolver(anilist, { null }, MdIndex(emptyList()), TitleIndex(emptyMap()))
-    private fun row(line: Int, title: String, al: Int, chapters: Int, folder: String = "Reading") =
-        CsvRow(line, title, chapters, folder, "", "https://anilist.co/manga/$al", "")
+    /** Built fresh before each import, with earlier manual choices, as the app and CLI do. */
+    private suspend fun resolver() = IdResolver(anilist, { null }, MdIndex(emptyList()), TitleIndex(emptyMap()), db.manualChoices())
+    private val reviews = ReviewService(db, { id -> anilist.byIds(listOf(id)).firstOrNull() }, { null })
+    private fun row(line: Int, title: String, al: Int?, chapters: Int, folder: String = "Reading") =
+        CsvRow(line, title, chapters, folder, "", al?.let { "https://anilist.co/manga/$it" } ?: "", "")
+    private suspend fun import(vararg rows: CsvRow) = ImportService(db).import(rows.toList(), "a.csv", "h", resolver())
 
     @Test fun reimportingTheSameFileChangesNothing() = runTest {
         val rows = listOf(row(2, "Alpha Knight", 1, 10), row(3, "Beta Mage", 2, 0, "Completed"))
@@ -54,5 +57,38 @@ class ImportServiceTest {
         assertEquals(null, lib.get("al:2"))
         // every known title is stored, including MangaFire's
         assertEquals(setOf("anilist_english", "mangafire"), lib.allTitles().filter { it.seriesKey == "al:1" }.map { it.source }.toSet())
+    }
+
+    @Test fun aRowYouLeftOutIsNotAskedAboutAgain() = runTest {
+        val mystery = row(2, "Mystery Comic", null, 5)
+        assertEquals(1, import(mystery).review)
+        reviews.apply(reviews.open().single(), ReviewChoice.Dismiss)
+
+        val again = import(mystery.copy(chapters = 9))
+        assertEquals(0, again.review)
+        assertEquals(1, again.leftOut)
+        assertEquals(emptyList(), reviews.open())
+        assertEquals(emptyList(), db.library().all())
+    }
+
+    @Test fun aRowYouLeftOutIsAskedAboutAgainOnceItGainsLinks() = runTest {
+        import(row(2, "Mystery Comic", null, 5))
+        reviews.apply(reviews.open().single(), ReviewChoice.Dismiss)
+
+        val withLink = import(row(2, "Mystery Comic", 1, 5))
+        assertEquals(0, withLink.leftOut)
+        assertEquals(1, withLink.added)
+    }
+
+    @Test fun leavingOutADuplicateRowStillUpdatesTheOriginal() = runTest {
+        val first = import(row(2, "Alpha Knight", 1, 10), row(5, "Alpha Knight", 1, 10))
+        assertEquals(1, first.added)
+        reviews.apply(reviews.open().single(), ReviewChoice.Dismiss)
+
+        val again = import(row(2, "Alpha Knight", 1, 20), row(5, "Alpha Knight", 1, 20))
+        assertEquals(1, again.raised)
+        assertEquals(1, again.leftOut)
+        assertEquals(0, again.review)
+        assertEquals(20, db.library().get("al:1")!!.chaptersRead)
     }
 }

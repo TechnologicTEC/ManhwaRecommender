@@ -17,6 +17,8 @@ import com.manhwarec.model.SeriesRecord
 import com.manhwarec.resolve.IdResolver
 import com.manhwarec.resolve.Resolution
 import com.manhwarec.resolve.ReviewCandidate
+import com.manhwarec.resolve.ReviewReason
+import com.manhwarec.resolve.RowLinks
 import com.manhwarec.sources.MuSeries
 import kotlinx.serialization.builtins.ListSerializer
 
@@ -31,6 +33,8 @@ data class ImportReport(
     val viaCounts: Map<String, Int>,
     val reviewLines: List<String>,
     val raisedLines: List<String>,
+    /** Rows you chose to leave out at an earlier review, skipped without asking again. */
+    val leftOut: Int = 0,
 )
 
 /** Imports an export into the library following the re-import rules, sending doubtful rows to review. */
@@ -44,14 +48,24 @@ class ImportService(private val db: UserDatabase, private val log: (String) -> U
         val resolved = resolver.resolve(rows)
         val tombstones = lib.tombstones().map { it.seriesKey }.toSet()
         val openReview = imports.openReview()
+        // Rows you left out at an earlier review, with the reasons they were asked about then.
+        val leftOutRows = imports.leftOut().groupBy({ RowIdentity.of(decodeRow(it.rawJson)) }, { it.reason })
 
-        var added = 0; var raised = 0; var unchanged = 0; var skipped = 0; var review = 0
+        var added = 0; var raised = 0; var unchanged = 0; var skipped = 0; var review = 0; var leftOut = 0
         val via = mutableMapOf<String, Int>()
         val reviewLines = mutableListOf<String>(); val raisedLines = mutableListOf<String>()
         val rowLog = mutableListOf<ImportRowEntity>()
 
         for (r in resolved) {
             val rawJson = catalogJson.encodeToString(CsvRow.serializer(), r.row)
+            // You said to leave this row out. Leaving out a duplicate only means "not this second copy",
+            // so an identical row that resolves cleanly is still merged.
+            val leftOutFor = leftOutRows[RowIdentity.of(r.row)]
+            if (leftOutFor != null && (r.resolution is Resolution.NeedsReview || leftOutFor.any { it != ReviewReason.DUPLICATE.name })) {
+                leftOut++
+                rowLog += ImportRowEntity(runId = runId, line = r.row.line, rawJson = rawJson, outcome = "left_out", seriesKey = null, message = null)
+                continue
+            }
             when (val res = r.resolution) {
                 is Resolution.Resolved -> {
                     val rec = res.record
@@ -92,7 +106,19 @@ class ImportService(private val db: UserDatabase, private val log: (String) -> U
         }
         imports.insertRows(rowLog)
         imports.updateRun(ImportRunEntity(runId, fileName, fileHash, now, rows.size, added, raised, unchanged, skipped, review))
-        return ImportReport(runId, rows.size, added, raised, unchanged, skipped, review, via, reviewLines, raisedLines)
+        return ImportReport(runId, rows.size, added, raised, unchanged, skipped, review, via, reviewLines, raisedLines, leftOut)
+    }
+
+    private fun decodeRow(rawJson: String) = catalogJson.decodeFromString(CsvRow.serializer(), rawJson)
+
+    /**
+     * What a remembered answer is tied to: the row's title and links. Chapters and folder don't count,
+     * so the row is asked about again only if its title or links change (for example, it gains a link).
+     */
+    private data class RowIdentity(val title: String, val links: RowLinks) {
+        companion object {
+            fun of(row: CsvRow) = RowIdentity(row.title.trim(), RowLinks.of(row))
+        }
     }
 
     /** Stores IDs, every known title and AniList metadata for a library series. */
