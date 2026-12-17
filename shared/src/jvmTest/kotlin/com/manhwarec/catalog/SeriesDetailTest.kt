@@ -65,6 +65,18 @@ class SeriesDetailTest {
         assertTrue(d.trends.last().lowerIsBetter)
     }
 
+    @Test fun recommendationLoadHasNumbersButSkipsTitlesAndLinks() = runTest {
+        fill(emptyList())
+        val light = db.loadForRecommendations()
+        val full = db.load()
+        assertEquals(full.series, light.series)
+        assertEquals(8.6, light.series.getValue(7).stats?.muBayesian)
+        assertEquals(13.6, light.series.getValue(7).delta?.pop30dPct)
+        assertEquals(99L, light.series.getValue(7).muSeriesId)
+        assertTrue(light.titles.isEmpty())
+        assertEquals(listOf("Solo Leveling", "I Level Up Alone"), full.titles.getValue(7))
+    }
+
     @Test fun unknownSeriesGivesNull() = runTest {
         fill(emptyList())
         assertNull(db.seriesDetail(8))

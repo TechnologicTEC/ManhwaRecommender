@@ -3,7 +3,7 @@ package com.manhwarec.app.data
 import android.util.Log
 import com.manhwarec.app.AppGraph
 import com.manhwarec.catalog.SeriesDetail
-import com.manhwarec.catalog.load
+import com.manhwarec.catalog.loadForRecommendations
 import com.manhwarec.catalog.seriesDetail
 import com.manhwarec.library.LibraryRow
 import com.manhwarec.rec.GenreShare
@@ -61,7 +61,9 @@ class RecEngine(private val graph: AppGraph) {
         results[filter]?.let { (i, ui) -> if (i == inputs) return ui }
         val ui = try {
             val s = session() ?: return RecUi.NoCatalogue
+            val t0 = System.currentTimeMillis()
             val result = withContext(Dispatchers.Default) { s.recommend(graph.userDb, filter, limit) }
+            Log.i(AppGraph.TAG, "Scored ${result.poolSize} series in ${System.currentTimeMillis() - t0} ms")
             RecUi.Ready(result, libraryEmpty = inputs.rows.isNullOrEmpty())
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             Log.w(AppGraph.TAG, "Recommendations failed", e)
@@ -90,6 +92,11 @@ class RecEngine(private val graph: AppGraph) {
         Log.w(AppGraph.TAG, "Couldn't read series $anilistId", e); null
     }
 
+    /** Reads the catalogue ahead of the first list (called when the app starts). */
+    suspend fun warmUp() {
+        try { session() } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(AppGraph.TAG, "Warm-up failed", e) }
+    }
+
     /** Display titles for a few series, from the catalogue file. */
     suspend fun titles(ids: List<Int>): Map<Int, String> = if (ids.isEmpty()) emptyMap() else try {
         withContext(Dispatchers.IO) {
@@ -104,8 +111,11 @@ class RecEngine(private val graph: AppGraph) {
         session = null // let the old one go before reading the new one
         _preparing.value = true
         try {
-            val loaded = withContext(Dispatchers.IO) { graph.catalog.read { it.load() } } ?: return null
+            val t0 = System.currentTimeMillis()
+            val loaded = withContext(Dispatchers.IO) { graph.catalog.read { it.loadForRecommendations() } } ?: return null
+            val t1 = System.currentTimeMillis()
             val s = withContext(Dispatchers.Default) { RecSession(loaded) }
+            Log.i(AppGraph.TAG, "Catalogue read in ${t1 - t0} ms, recommender built in ${System.currentTimeMillis() - t1} ms (${loaded.series.size} series)")
             session = s; sessionVersion = v
             s
         } finally {

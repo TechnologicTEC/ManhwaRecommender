@@ -6,6 +6,10 @@ import com.manhwarec.db.StatsDeltaEntity
 import com.manhwarec.db.StatsLatestEntity
 import com.manhwarec.model.SeriesRecord
 import com.manhwarec.sources.SourceStats
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 
 val catalogJson = Json { ignoreUnknownKeys = true; explicitNulls = false }
@@ -42,15 +46,32 @@ data class LoadedCatalog(
 
 suspend fun CatalogDatabase.load(): LoadedCatalog {
     val dao = catalog()
+    val titles = dao.titles().groupBy({ it.anilistId }, { it.title })
+    return LoadedCatalog(loadSeries(), titles, MdIndex(dao.mdLinks()), dao.meta().associate { it.key to it.value })
+}
+
+/**
+ * Only what recommendations need: every series with its numbers, without the alias titles and
+ * cross-site links (so [LoadedCatalog.titles] and [LoadedCatalog.md] are empty). Quicker on a phone.
+ */
+suspend fun CatalogDatabase.loadForRecommendations(): LoadedCatalog =
+    LoadedCatalog(loadSeries(), emptyMap(), MdIndex(emptyList()), catalog().meta().associate { it.key to it.value })
+
+/** Every series with its latest numbers and changes. Records are decoded on all cores: that's the slow part. */
+private suspend fun CatalogDatabase.loadSeries(): Map<Int, CatalogSeries> {
+    val dao = catalog()
     val stats = dao.stats().associateBy { it.anilistId }
     val xrefs = dao.xrefs().associateBy { it.anilistId }
     val deltas = dao.deltas().associateBy { it.anilistId }
-    val series = dao.series().associate { e ->
-        val rec = catalogJson.decodeFromString(SeriesRecord.serializer(), e.recordJson)
-        e.anilistId to CatalogSeries(rec, stats[e.anilistId]?.toSourceStats(), xrefs[e.anilistId]?.muSeriesId, deltas[e.anilistId])
+    val rows = dao.series()
+    val decoded = coroutineScope {
+        rows.chunked(400).map { chunk ->
+            async(Dispatchers.Default) { chunk.map { catalogJson.decodeFromString(SeriesRecord.serializer(), it.recordJson) } }
+        }.awaitAll().flatten()
     }
-    val titles = dao.titles().groupBy({ it.anilistId }, { it.title })
-    return LoadedCatalog(series, titles, MdIndex(dao.mdLinks()), dao.meta().associate { it.key to it.value })
+    return decoded.associate { rec ->
+        rec.anilistId to CatalogSeries(rec, stats[rec.anilistId]?.toSourceStats(), xrefs[rec.anilistId]?.muSeriesId, deltas[rec.anilistId])
+    }
 }
 
 fun StatsLatestEntity.toSourceStats() = SourceStats(
