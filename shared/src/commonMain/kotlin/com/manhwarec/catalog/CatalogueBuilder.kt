@@ -19,6 +19,7 @@ import com.manhwarec.model.SeriesRecord
 import com.manhwarec.sources.AniListApi
 import com.manhwarec.sources.MdLinkSource
 import com.manhwarec.sources.MdXref
+import com.manhwarec.sources.SourceFailedException
 import com.manhwarec.sources.SourceStats
 import com.manhwarec.sources.StatsSource
 import com.manhwarec.sources.StatsTarget
@@ -156,7 +157,13 @@ class CatalogueBuilder(
                 perSource[src.id] = got
                 health[src.id] = true
                 runs += SourceRunEntity(date, src.id, true, got.size, null, seconds(started))
-            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            } catch (e: CancellationException) { throw e } catch (e: SourceFailedException) {
+                // Stopped partway: what it fetched is today's real numbers; the rest are carried forward.
+                perSource[src.id] = e.partial
+                health[src.id] = false; errors[src.id] = e.message ?: e.toString()
+                runs += SourceRunEntity(date, src.id, false, e.partial.size, errors[src.id], seconds(started))
+                log("  ${src.id} stopped partway: ${e.message} (kept ${e.partial.size}, carrying the rest forward)")
+            } catch (e: Exception) {
                 health[src.id] = false; errors[src.id] = e.message ?: e.toString()
                 runs += SourceRunEntity(date, src.id, false, 0, errors[src.id], seconds(started))
                 log("  ${src.id} failed: ${e.message} (continuing without it)")

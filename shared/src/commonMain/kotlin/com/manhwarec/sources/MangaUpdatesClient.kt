@@ -3,6 +3,7 @@ package com.manhwarec.sources
 import com.manhwarec.net.CachedHttp
 import com.manhwarec.net.HttpStatusException
 import com.manhwarec.net.RateLimiter
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -50,17 +51,31 @@ class MangaUpdatesClient(
         }
     }
 
+    /**
+     * One request per series. A handful of bad entries is fine. But each failure costs about a minute of
+     * retries, so once MangaUpdates stops answering ([MAX_FAILURES_IN_A_ROW] in a row, or [MAX_FAILURES]
+     * in all) the rest are left for another night: going on would run the nightly job past its time
+     * limit and nothing would be published. What was fetched until then is kept ([SourceFailedException.partial]).
+     */
     override suspend fun fetchStats(targets: List<StatsTarget>, progress: (Int, Int) -> Unit): Map<Int, SourceStats> {
         val out = mutableMapOf<Int, SourceStats>()
         val withMu = targets.filter { it.muSeriesId != null }
         var failures = 0
+        var inARow = 0
         withMu.forEachIndexed { i, t ->
             try {
                 series(t.muSeriesId!!)?.let { s -> out[t.anilistId] = s.toStats() }
+                inARow = 0
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                failures++
-                // A handful of bad entries is fine; a source that fails everything is broken.
-                if (failures >= 10 && out.isEmpty()) throw e
+                failures++; inARow++
+                if (inARow >= MAX_FAILURES_IN_A_ROW || failures >= MAX_FAILURES) {
+                    throw SourceFailedException(
+                        "MangaUpdates stopped answering after ${i + 1} of ${withMu.size} series ($failures failed, ${out.size} fetched): ${e.message}",
+                        out.toMap(), e,
+                    )
+                }
             }
             progress(i + 1, withMu.size)
         }
@@ -68,6 +83,9 @@ class MangaUpdatesClient(
     }
 
     companion object {
+        const val MAX_FAILURES_IN_A_ROW = 10
+        const val MAX_FAILURES = 100
+
         private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
 
         fun parse(text: String): MuSeries {

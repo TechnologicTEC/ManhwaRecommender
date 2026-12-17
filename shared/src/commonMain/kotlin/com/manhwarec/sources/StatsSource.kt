@@ -30,6 +30,12 @@ data class SourceStats(
 }
 
 /**
+ * A source that gave up partway (for example, it stopped answering halfway through the night).
+ * [partial] holds the numbers it did fetch; they are real readings, so they are still used.
+ */
+class SourceFailedException(message: String, val partial: Map<Int, SourceStats>, cause: Throwable? = null) : Exception(message, cause)
+
+/**
  * Every source of series numbers implements this, including any future scraper. The catalogue
  * builder treats each as optional: if one throws, it is marked unhealthy and the rest carry on.
  */

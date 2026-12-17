@@ -7,6 +7,7 @@ import com.manhwarec.model.SeriesTitles
 import com.manhwarec.sources.AniListApi
 import com.manhwarec.sources.MdLinkSource
 import com.manhwarec.sources.MdXref
+import com.manhwarec.sources.SourceFailedException
 import com.manhwarec.sources.SourceStats
 import com.manhwarec.sources.StatsSource
 import com.manhwarec.sources.StatsTarget
@@ -62,6 +63,28 @@ class CatalogueBuilderTest {
         assertEquals(500, loaded.series.getValue(1).stats?.mdFollows)
         assertEquals(111L, loaded.series.getValue(1).muSeriesId)
         assertEquals(setOf(1), loaded.md.alByMu.getValue(111L))
+    }
+
+    @Test fun aSourceThatStopsPartwayKeepsWhatItFetchedAndIsMarkedFailed() = runTest {
+        val anilist = FakeAniList(listOf(rec(1, "A"), rec(2, "B")), emptyList())
+        val links = object : MdLinkSource {
+            override suspend fun crawlKorean(progress: (Int, Int?) -> Unit) =
+                listOf(MdXref("u1", 1, null, 111L, "A", ""), MdXref("u2", 2, null, 222L, "B", ""))
+        }
+        val stopped = object : StatsSource {
+            override val id = "mangaupdates"
+            override suspend fun fetchStats(targets: List<StatsTarget>, progress: (Int, Int) -> Unit): Map<Int, SourceStats> =
+                throw SourceFailedException("MangaUpdates stopped answering", mapOf(1 to SourceStats(muBayesian = 8.1)))
+        }
+        val report = CatalogueBuilder(anilist, links, listOf(stopped), db).build()
+
+        assertFalse(report.sourceHealth.getValue("mangaupdates"))
+        val run = report.runs.single { it.source == "mangaupdates" }
+        assertFalse(run.ok)
+        assertEquals(1, run.items)
+        val loaded = db.load()
+        assertEquals(8.1, loaded.series.getValue(1).stats?.muBayesian)
+        assertEquals(null, loaded.series.getValue(2).stats?.muBayesian)
     }
 
     @Test fun rebuildReplacesEverything() = runTest {

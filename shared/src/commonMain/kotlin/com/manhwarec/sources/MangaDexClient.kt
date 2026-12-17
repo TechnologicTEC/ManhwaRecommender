@@ -3,6 +3,7 @@ package com.manhwarec.sources
 import com.manhwarec.importer.LinkParser
 import com.manhwarec.net.CachedHttp
 import com.manhwarec.net.RateLimiter
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -60,7 +61,11 @@ class MangaDexClient(
         var done = 0
         for (chunk in byUuid.keys.chunked(100)) {
             val url = "$BASE/statistics/manga?" + chunk.joinToString("&") { "manga%5B%5D=$it" }
-            parseStats(http.get(url, limiter, ttlMs)).forEach { (uuid, stats) ->
+            // Keep the chunks already fetched if MangaDex fails partway (the rest are carried forward).
+            val text = try { http.get(url, limiter, ttlMs) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                throw SourceFailedException("MangaDex stopped answering after $done of ${byUuid.size} series: ${e.message}", out.toMap(), e)
+            }
+            parseStats(text).forEach { (uuid, stats) ->
                 byUuid[uuid]?.let { out[it.anilistId] = stats }
             }
             done += chunk.size
