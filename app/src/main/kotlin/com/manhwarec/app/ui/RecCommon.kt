@@ -57,6 +57,7 @@ import com.manhwarec.model.LibraryStatus
 import com.manhwarec.rec.RecFilter
 import com.manhwarec.rec.Recommendation
 import com.manhwarec.rec.SeriesStatusFilter
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 private val statusWords = mapOf("RELEASING" to "ongoing", "FINISHED" to "completed", "HIATUS" to "on hiatus", "CANCELLED" to "cancelled")
@@ -226,17 +227,22 @@ fun RecList(
     }
 
     adding?.let { rec ->
-        AddFromRecDialog(rec.series, snackbar, onDone = { adding = null })
+        AddFromRecDialog(rec.series, snackbar, scope, onDone = { adding = null }, onAdding = { hidden = hidden + rec.series.anilistId })
     }
 }
 
-/** Asks for a status, then adds the series to the library (it leaves the lists straight away). */
+/**
+ * Asks for a status, then adds the series to the library (it leaves the lists straight away).
+ * [scope] must belong to the screen, not the dialog: closing the dialog would cancel the save.
+ */
 @Composable
-fun AddFromRecDialog(series: CatalogSeries, snackbar: SnackbarHostState, onDone: () -> Unit) {
+fun AddFromRecDialog(
+    series: CatalogSeries, snackbar: SnackbarHostState, scope: CoroutineScope, onDone: () -> Unit, onAdding: () -> Unit = {},
+) {
     val graph = LocalContext.current.graph
-    val scope = rememberCoroutineScope()
     StatusDialog(title = series.record.displayTitle, initial = LibraryStatus.PLAN_TO_READ, onDismiss = onDone) { status ->
         onDone()
+        onAdding()
         scope.launch {
             val outcome = graph.library.addFromRecommendation(series.record, series.muSeriesId, status)
             snackbar.showSnackbar(when (outcome) {

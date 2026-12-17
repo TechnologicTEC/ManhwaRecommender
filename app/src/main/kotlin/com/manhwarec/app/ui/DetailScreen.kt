@@ -57,6 +57,7 @@ import com.manhwarec.catalog.CatalogSeries
 import com.manhwarec.catalog.SeriesDetail
 import com.manhwarec.catalog.SeriesTrend
 import com.manhwarec.library.LibraryRow
+import com.manhwarec.rec.RecConfig
 import com.manhwarec.rec.Recommender.Companion.compact
 import com.manhwarec.rec.Recommender.Companion.fmt1
 import com.manhwarec.rec.Recommender.Companion.pct
@@ -136,7 +137,8 @@ fun DetailScreen(anilistId: Int, onBack: () -> Unit, onEdit: (String) -> Unit) {
             if (record.genres.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 record.genres.forEach { SuggestionChip(onClick = {}, label = { Text(it) }) }
             }
-            val tags = record.tags.filter { !it.spoiler && it.rank >= 60 }.sortedByDescending { it.rank }.take(8)
+            val skipTags = remember { RecConfig().let { it.ignoredTags + it.reasonSkipTags } }
+            val tags = record.tags.filter { !it.spoiler && it.rank >= 60 && it.name !in skipTags }.sortedByDescending { it.rank }.take(8)
             if (tags.isNotEmpty()) Text("Tags: " + tags.joinToString(", ") { it.name }, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
 
@@ -157,7 +159,7 @@ fun DetailScreen(anilistId: Int, onBack: () -> Unit, onEdit: (String) -> Unit) {
         }
     }
 
-    if (adding) detail?.series?.let { AddFromRecDialog(it, snackbar, onDone = { adding = false }) }
+    if (adding) detail?.series?.let { AddFromRecDialog(it, snackbar, scope, onDone = { adding = false }) }
 }
 
 @Composable
