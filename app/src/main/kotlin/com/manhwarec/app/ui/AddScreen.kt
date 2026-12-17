@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,6 +44,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.manhwarec.app.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.manhwarec.app.data.SearchHit
 import com.manhwarec.app.data.isNetworkProblem
@@ -95,20 +98,16 @@ fun AddScreen(onBack: () -> Unit) {
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Add a series") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = { AppTopBar("Add a series", onBack) },
+        snackbarHost = { AppSnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it; online = null }, singleLine = true,
                 placeholder = { Text("Any title: English, romanised or Korean") },
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = ""; online = null }) { Icon(Icons.Default.Clear, "Clear") } },
+                leadingIcon = { AppIcon(R.drawable.ic_search, null) },
+                trailingIcon = { if (query.isNotEmpty()) AppTextButton("Clear", onClick = { query = ""; online = null }) },
+                shape = RoundedCornerShape(24.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { searchOnline() }),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(focus),
@@ -129,9 +128,7 @@ fun AddScreen(onBack: () -> Unit) {
                     items(onlineExtra, key = { "a" + it.record.anilistId }) { hit -> HitRow(hit, SeriesKey.anilist(hit.record.anilistId) in inLibrary) { adding = hit } }
                 }
                 if (query.trim().length >= 2 && online == null) item {
-                    OutlinedButton(onClick = { searchOnline() }, enabled = !busy, modifier = Modifier.padding(16.dp)) {
-                        Text("Not here? Search AniList")
-                    }
+                    TonalButton("Not here? Search AniList", onClick = { searchOnline() }, enabled = !busy, height = 48.dp, modifier = Modifier.padding(16.dp))
                 }
             }
         }
@@ -153,7 +150,7 @@ fun AddScreen(onBack: () -> Unit) {
 
 @Composable
 private fun SectionLabel(text: String) {
-    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+    Text(text, style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
 }
 
@@ -162,13 +159,14 @@ private fun HitRow(hit: SearchHit, inLibrary: Boolean, onAdd: () -> Unit) {
     val r = hit.record
     val alt = r.titles.all().firstOrNull { it != r.displayTitle && it != r.titles.native }
     ListItem(
-        headlineContent = { Text(r.displayTitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = { Text(listOfNotNull(r.subtitle().ifEmpty { null }, alt).joinToString("\n"), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        headlineContent = { Text(r.displayTitle, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        supportingContent = { Text(listOfNotNull(r.subtitle().ifEmpty { null }, alt).joinToString("\n"), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         leadingContent = { Cover(r.coverUrl, r.displayTitle) },
         trailingContent = {
             if (inLibrary) Text("In library", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else TextButton(onClick = onAdd) { Text("Add") }
+            else TonalButton("Add", onAdd, icon = R.drawable.ic_add)
         },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
     )
-    HorizontalDivider()
+    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 }

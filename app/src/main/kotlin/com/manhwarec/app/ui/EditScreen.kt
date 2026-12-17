@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.manhwarec.app.graph
@@ -64,11 +65,9 @@ fun EditScreen(key: String, onBack: () -> Unit, onDetails: (Int) -> Unit) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Edit") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = { if (row != null) IconButton(onClick = { confirmRemove = true }) { Icon(Icons.Default.Delete, "Remove from library") } },
-            )
+            AppTopBar("Edit", onBack) {
+                if (row != null) IconButton(onClick = { confirmRemove = true }) { Icon(Icons.Default.Delete, "Remove from library") }
+            }
         },
     ) { padding ->
         if (row == null) {
@@ -81,7 +80,7 @@ fun EditScreen(key: String, onBack: () -> Unit, onDetails: (Int) -> Unit) {
             Row {
                 Cover(row.record?.coverUrl, row.title, width = 96.dp)
                 Spacer(Modifier.width(16.dp))
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(row.title, style = MaterialTheme.typography.titleLarge)
                     row.record?.let { Text(it.subtitle(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     val others = row.record?.titles?.all().orEmpty().filter { it != row.title }.take(2)
@@ -92,36 +91,34 @@ fun EditScreen(key: String, onBack: () -> Unit, onDetails: (Int) -> Unit) {
                 }
             }
             Spacer(Modifier.height(20.dp))
-            Text("Status", style = MaterialTheme.typography.titleSmall)
+            Text("Status", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
             StatusChips(status) { status = it }
             Spacer(Modifier.height(16.dp))
-            Text("Chapters read", style = MaterialTheme.typography.titleSmall)
+            Text("Chapters read", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { chapters = ((chaptersNum ?: 0) - 1).coerceAtLeast(0).toString() }) { Text("−") }
+                TonalButton("−", onClick = { chapters = ((chaptersNum ?: 0) - 1).coerceAtLeast(0).toString() }, height = 48.dp)
                 OutlinedTextField(
                     value = chapters, onValueChange = { v -> chapters = v.filter(Char::isDigit).take(5) },
-                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.width(110.dp),
                 )
-                OutlinedButton(onClick = { chapters = ((chaptersNum ?: 0) + 1).toString() }) { Text("+") }
+                TonalButton("+", onClick = { chapters = ((chaptersNum ?: 0) + 1).toString() }, height = 48.dp)
             }
             Text("Re-importing your MangaFire export only ever raises this number.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))
-            Text("Your rating", style = MaterialTheme.typography.titleSmall)
+            Text("Your rating", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
             RatingChips(rating) { rating = it }
             Spacer(Modifier.height(20.dp))
-            Button(
-                enabled = changed && chaptersNum != null && status != null,
+            PrimaryButton(
+                "Save", enabled = changed && chaptersNum != null && status != null,
                 onClick = { scope.launch { graph.library.update(key, status!!, chaptersNum!!, rating); onBack() } },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Save") }
+            )
             SeriesKey.anilistIdOf(key)?.let { id ->
                 Row {
-                    TextButton(onClick = { onDetails(id) }) { Text("Series details") }
-                    TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, "https://anilist.co/manga/$id".toUri())) }) {
-                        Text("Open on AniList")
-                    }
+                    AppTextButton("Series details", onClick = { onDetails(id) })
+                    AppTextButton("Open on AniList", onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, "https://anilist.co/manga/$id".toUri())) })
                 }
             }
             row.record?.description?.takeIf { it.isNotBlank() }?.let {
