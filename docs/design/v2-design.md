@@ -1,6 +1,6 @@
 # v2 visual redesign
 
-Status: **design chosen, not built yet.** v2 gets implemented after Phase 5 and the remaining open items are done. Nothing in the app has changed for this.
+Status: **built** as version 2.0 (see `docs/plan.md`, "v2 — visual redesign", for what was built and where it differs from this note).
 
 Figma file: <https://www.figma.com/design/KfHGwiMRuTaAqrIS8w6Nnq>
 

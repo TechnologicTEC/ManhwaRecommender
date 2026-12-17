@@ -5,7 +5,7 @@ A personal Android app that recommends Korean manhwa I haven't read yet, based o
 - [Plan](docs/plan.md)
 - [Architecture](docs/architecture.md)
 
-Status: Phases 1–5 built: command-line recommender, nightly catalogue on GitHub Actions, and the Android app (library, recommendations, tuning), released as a signed APK. See [Install on your phone](#install-on-your-phone).
+Status: Phases 1–5 built: command-line recommender, nightly catalogue on GitHub Actions, and the Android app (library, recommendations, tuning), released as a signed APK. Version 2.0 is the v2 redesign ([design note](docs/design/v2-design.md)): warm "paper" colours in light and dark, big covers, and four tabs. See [Install on your phone](#install-on-your-phone).
 
 ## Command line
 
@@ -63,7 +63,7 @@ The app is a signed APK file you install yourself ("sideloading"); it isn't on t
 .\gradlew.bat :app:assembleRelease
 ```
 
-The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). The first release (1.0) is also copied to `dist\ManhwaRecommender-1.0.apk`. Both folders are git-ignored.
+The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). Releases are also copied to `dist\` (`ManhwaRecommender-1.0.apk`, `ManhwaRecommender-2.0.apk`). Both folders are git-ignored.
 
 **Install it, either way:**
 
@@ -74,11 +74,11 @@ The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). The fi
   & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r app\build\outputs\apk\release\app-release.apk
   ```
 
-On first start the app downloads the series catalogue (about 9 MB; it waits for a connection if there's none). Then import your MangaFire export on the **Import** tab.
+On first start the app downloads the series catalogue (about 9 MB; it waits for a connection if there's none). Then import your MangaFire export: **Library → Import MangaFire CSV** (shown while the library is empty) or **Settings → Import from MangaFire**.
 
-**Updating:** build again and install the new APK the same way, over the old one. Your library, ratings and settings stay. This only works with the same signing key (below).
+**Updating:** build again and install the new APK the same way, over the old one. Your library, ratings and settings stay. This only works with the same signing key (below). As a precaution, save a backup first (**Settings → Export library backup**); to update 1.0 to 2.0, install `dist\ManhwaRecommender-2.0.apk` over it.
 
-**If you installed a test (debug) build before:** a release build can't be installed over it, because they're signed with different keys. In the old app, **Settings → Export library**, then uninstall it, install the release APK and **Settings → Import library**.
+**If you installed a test (debug) build before:** a release build can't be installed over it, because they're signed with different keys. In the old app, **Settings → Export library**, then uninstall it, install the release APK and **Settings → Restore a backup**.
 
 ### The signing key
 
@@ -89,21 +89,23 @@ Every version of the app must be signed with the same key, or Android refuses to
 
 **Back up that folder** (USB stick, cloud drive, or the password file in a password manager). If it's lost, a new version can only be installed after uninstalling the app, which deletes the library on the phone unless you exported it first. Never put either file in the repository; `.gitignore` refuses them anyway. `scripts\make-signing-key.ps1` made them and won't overwrite an existing key. A build without the key still works but gives an unsigned APK that can't be installed.
 
-## Android app (Phases 3–5)
+## Android app (Phases 3–5, v2 look)
 
-For development, `.\gradlew.bat :app:assembleDebug` builds `app\build\outputs\apk\debug\app-debug.apk` (signed with a development key, so it can't be swapped with the release build without uninstalling).
+For development, `.\gradlew.bat :app:assembleDebug` builds `app\build\outputs\apk\debug\app-debug.apk`. It installs as a separate app (`com.manhwarec.app.debug`, with its own empty library) beside the release build. UI tests: `.\gradlew.bat :app:connectedDebugAndroidTest` with an emulator or phone connected.
+
+The look (v2): warm paper and ink colours with one terracotta accent, following the phone's light or dark setting; the Manrope font (bundled, [licence](docs/licenses/Manrope-OFL.txt)); real AniList covers up front. Four tabs at the bottom: **For You**, **Genres**, **Library**, **Settings**.
 
 What it does so far:
 
-- **For You** (the first tab): your top 20 Korean series you haven't read, each with up to three reasons ("Similar to X you're reading", "AniList readers of Y recommend it", "Rated 8.3 on MangaUpdates"...). Same list as `mr recommend`. It updates by itself when your library changes. The first list after opening the app takes about 2 seconds (it says which of three steps it's on): the app keeps a small copy of what the recommender needs, made once right after each catalogue download.
-- **By Genre**: tap one or more main genres (the ones you read most are listed first) and choose whether a series needs **all of them** or **any of them**. Top 20 in those genres.
-- **Filters** on both lists: **Ongoing** or **Completed**, and a minimum length (30, 50, 100 or 200 chapters). With a minimum length, series whose chapter count isn't known are left out, and the list says how many. The filters are remembered and shared by both lists.
+- **For You** (the first tab): your top 20 Korean series you haven't read. The #1 pick is a big cover card; #2–#20 are a 2-column grid of covers (the **⋯** on a cover has Add to library and Not interested). Each has up to three reasons ("Similar to X you're reading", "AniList readers of Y recommend it", "Rated 8.3 on MangaUpdates"...). Same list as `mr recommend`. It updates by itself when your library changes. The first list after opening the app takes about 2 seconds (it says which of three steps it's on): the app keeps a small copy of what the recommender needs, made once right after each catalogue download.
+- **Genres**: tap one or more main genres (the ones you read most are listed first, with how much of your reading has each) and choose whether a series needs **all of them** or **any of them**. Top 20 in those genres.
+- **Filters** on both lists (also in the **For You** header's filter button): **Ongoing** or **Completed**, and a minimum length (30, 50, 100 or 200 chapters). With a minimum length, series whose chapter count isn't known are left out, and the list says how many. The filters are remembered and shared by both lists.
 - On each recommendation: **Not interested** hides it from now on (tap **Undo** on the message that appears, or later **Show again** in Settings), and **Add to library** asks for a status and adds it. Tap the card for its **Series Detail**.
-- **Series Detail**: cover, every known title, synopsis, genres and tags, why it was recommended, AniList / MangaUpdates / MangaDex numbers and their 7- and 30-day changes, and a chart of the last 90 days: AniList members, MangaDex follows or MangaUpdates' monthly chart position (drawn so that up always means better). Charts appear once the nightly job has a few days of history for a series. Also reachable from a library series: **Series details** on its edit screen.
-- **Library**: every series with its status, chapters read and your 1–10 rating. Filter by status or rating, sort by recently updated, title or rating. Tap a series to change anything or remove it (a removed series is never added back by an import; Settings lists them with **Allow again**). **Add** searches every known title of a series (English, romanised, Korean, MangaUpdates names), then AniList for anything not in the catalogue.
+- **Series Detail**: the cover edge to edge, every known title, synopsis, genres and tags, why it was recommended, AniList / MangaUpdates / MangaDex numbers as tiles with their 7- and 30-day changes, and a chart of the last 90 days: AniList members, MangaDex follows or MangaUpdates' monthly chart position (drawn so that up always means better). Charts appear once the nightly job has a few days of history for a series. Also reachable from a library series: **Series details** on its edit screen.
+- **Library**: every series as a cover grid with your 1–10 rating and a reading-progress bar (the button next to the sort switches to a list, and the app remembers which). Search by title from the header. Filter by status or rating, sort by recently updated, title or rating. Tap a series to change anything or remove it (a removed series is never added back by an import; Settings lists them with **Allow again**). **Add** searches every known title of a series (English, romanised, Korean, MangaUpdates names), then AniList for anything not in the catalogue.
 - **Rate finished** (the star at the top of Library): your Completed series without a rating, one card at a time. Tap 1–10, or swipe the card away to skip it.
-- **Import**: pick your MangaFire CSV. Same rules as `mr import`: new series are added, chapters only go up, statuses and ratings you set are never changed. Rows it can't match with confidence wait in a review list where you pick the series or leave it out. Importing the same file again won't ask about those rows a second time, unless a row has changed (for example, it gained a link). It looks every series up online, so a large export takes a few minutes; the screen stays on meanwhile.
-- **Settings**: when the catalogue was built and last checked, **Refresh data now**, **Recommender weights** (see [Tuning](#tuning-the-recommender)), **Export / Import library** as a JSON file (importing a saved copy follows the same rules as a re-import), and the series you marked **Not interested**, each with **Show again**.
+- **Import** (opened from the empty Library or **Settings → Import from MangaFire**): pick your MangaFire CSV. Same rules as `mr import`: new series are added, chapters only go up, statuses and ratings you set are never changed. Rows it can't match with confidence wait in a review list where you pick the series or leave it out. Importing the same file again won't ask about those rows a second time, unless a row has changed (for example, it gained a link). It looks every series up online, so a large export takes a few minutes; the screen stays on meanwhile.
+- **Settings**: the catalogue card (when it was built and last checked, **Refresh data now**), then one list: **Import from MangaFire**, **Export library backup** and **Restore a backup** as a JSON file (restoring a saved copy follows the same rules as a re-import), **Recommender weights** (see [Tuning](#tuning-the-recommender)), **Not interested** (each with **Show again**) and **Removed series** (each with **Allow again**).
 - **When something's missing or wrong**, the screen says what and offers one next step: the catalogue downloading or waiting for internet (**Open internet settings**), a failed download (**Try again**), a damaged catalogue (**Download it again**), an empty library (**Import MangaFire export**), filters that leave nothing (**Clear filters** / **Show series with any of them**). A note above the lists says when the catalogue is more than 3 days old or a source failed in the last nightly update.
 - A series you kept as **MangaUpdates-only** at import review moves to its AniList entry by itself once AniList adds it (checked after each catalogue download), keeping its status, rating and chapters; if you'd also added the AniList copy, the two are combined.
 
