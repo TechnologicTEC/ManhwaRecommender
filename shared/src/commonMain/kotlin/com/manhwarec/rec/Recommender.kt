@@ -110,7 +110,7 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
         class Raw(
             val s: CatalogSeries, val taste: Double, val neighbours: Double, val near: List<Pair<LibraryItem, Double>>,
             val community: Double, val communityFrom: List<LibraryItem>, val quality: Double?, val popularity: Double,
-            val muGain: Double?, val trend: Double?,
+            val muGain: Double?, val trend: Double?, val popGrowth: Double?, val followsGrowth: Double?,
         )
 
         val raws = pool.map { s ->
@@ -136,6 +136,8 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
                 popularity = ln(1.0 + (s.record.popularity ?: 0)),
                 muGain = muMonthlyGain(s),
                 trend = s.record.trending?.let { t -> t / ln(2.0 + (s.record.popularity ?: 0)) },
+                popGrowth = growth(s.delta?.pop30d, s.delta?.pop7d, s.record.popularity, cfg.momentumPopularityPrior),
+                followsGrowth = growth(s.delta?.follows30d, s.delta?.follows7d, s.stats?.mdFollows, cfg.momentumFollowsPrior),
             )
         }
 
@@ -146,10 +148,16 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
         val pPop = percentiles(raws.map { it.popularity })
         val pGain = percentiles(raws.map { it.muGain })
         val pTrend = percentiles(raws.map { it.trend })
+        val pPopGrowth = percentiles(raws.map { it.popGrowth })
+        val pFollowsGrowth = percentiles(raws.map { it.followsGrowth })
         val w = cfg.weights.asMap()
 
         val scored = raws.indices.map { i ->
-            val momentum = listOfNotNull(
+            // Our own 7/30-day history when it exists; otherwise today's signals from AniList and MangaUpdates.
+            val own = listOfNotNull(
+                pPopGrowth[i].takeIf { raws[i].popGrowth != null }, pFollowsGrowth[i].takeIf { raws[i].followsGrowth != null },
+            )
+            val momentum = if (own.isNotEmpty()) own.average() else listOfNotNull(
                 pGain[i].takeIf { raws[i].muGain != null }, pTrend[i].takeIf { raws[i].trend != null },
             ).maxOrNull() ?: 0.5
             val comps = mapOf(
@@ -200,7 +208,10 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
             st?.mdBayesian != null && st.mdBayesian >= 8.0 ->
                 reasons += contribution(QUALITY) to "Rated ${fmt1(st.mdBayesian)} on MangaDex"
         }
-        if (muGain != null && muGain >= 0.25 && st?.muOldRankMonth != null && st.muRankMonth != null) {
+        val growing = growthReason(s)
+        if (growing != null && (comps[MOMENTUM] ?: 0.0) >= 0.6) {
+            reasons += contribution(MOMENTUM) to growing
+        } else if (muGain != null && muGain >= 0.25 && st?.muOldRankMonth != null && st.muRankMonth != null) {
             reasons += contribution(MOMENTUM) to "Climbing MangaUpdates' monthly chart: #${st.muOldRankMonth} -> #${st.muRankMonth}"
         } else if ((comps[MOMENTUM] ?: 0.0) >= 0.9 && (s.record.trending ?: 0) > 0) {
             reasons += contribution(MOMENTUM) to "Trending on AniList right now"
@@ -217,6 +228,20 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
     private fun similarity(a: SparseVec, b: SparseVec): Double {
         val (dot, shared) = FeatureSpace.dotShared(a, b)
         return dot * shared / (shared + cfg.overlapShrink)
+    }
+
+    /** "AniList popularity up 18% this month", from our own history, if the rise is worth mentioning. */
+    private fun growthReason(s: CatalogSeries): String? {
+        val d = s.delta ?: return null
+        val pop = s.record.popularity ?: 0
+        val follows = s.stats?.mdFollows ?: 0
+        val options = listOfNotNull(
+            d.pop30dPct?.takeIf { it >= 10 && pop >= 1000 }?.let { it to "AniList popularity up ${pct(it)} this month" },
+            d.pop7dPct?.takeIf { d.pop30dPct == null && it >= 3 && pop >= 1000 }?.let { it to "AniList popularity up ${pct(it)} this week" },
+            d.follows30dPct?.takeIf { it >= 10 && follows >= 300 }?.let { it to "MangaDex follows up ${pct(it)} this month" },
+            d.follows7dPct?.takeIf { d.follows30dPct == null && it >= 3 && follows >= 300 }?.let { it to "MangaDex follows up ${pct(it)} this week" },
+        )
+        return options.maxByOrNull { it.first }?.second
     }
 
     private fun knownChapters(s: CatalogSeries): Int? = s.record.chapters ?: s.stats?.muLatestChapter
@@ -237,6 +262,17 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
     }
 
     companion object {
+        /**
+         * Growth per month relative to size: gain / (current + prior). Uses the 30-day change when
+         * there is one, otherwise the 7-day change scaled to a month. Null without history.
+         */
+        fun growth(gain30: Double?, gain7: Double?, current: Int?, prior: Double): Double? {
+            val monthly = gain30 ?: gain7?.let { it * 30.0 / 7.0 } ?: return null
+            return monthly / ((current ?: 0) + prior)
+        }
+
+        fun pct(p: Double) = "${p.roundToInt()}%"
+
         /** Percentile rank (0–1) of each value; ties share a rank; missing values sit at 0.5. */
         fun percentiles(values: List<Double?>): List<Double> {
             val present = values.withIndex().filter { it.value != null }.sortedBy { it.value }

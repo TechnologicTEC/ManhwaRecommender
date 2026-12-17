@@ -1,11 +1,13 @@
 package com.manhwarec.rec
 
 import com.manhwarec.catalog.CatalogSeries
+import com.manhwarec.db.StatsDeltaEntity
 import com.manhwarec.model.CommunityRec
 import com.manhwarec.model.LibraryStatus
 import com.manhwarec.model.SeriesRecord
 import com.manhwarec.model.SeriesTitles
 import com.manhwarec.model.Tag
+import com.manhwarec.sources.SourceStats
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -109,5 +111,42 @@ class RecommenderTest {
 
     @Test fun percentilesHandleTiesAndMissing() {
         assertEquals(listOf(0.0, 0.75, 0.75, 0.5), Recommender.percentiles(listOf(1.0, 3.0, 3.0, null)))
+    }
+
+    @Test fun momentumPrefersOwnHistoryAndExplainsIt() {
+        val onlyMomentum = RecConfig(weights = ComponentWeights(0.0, 0.0, 0.0, 0.0, 0.0, 1.0))
+        // Trending on AniList today, but no history.
+        val hot = s(20, "Hot Today", listOf("Drama"), popularity = 20_000).let {
+            it.copy(record = it.record.copy(trending = 500))
+        }
+        // Not trending today, but our history shows it growing fast.
+        val rising = s(21, "Rising", listOf("Drama"), popularity = 20_000).copy(
+            delta = StatsDeltaEntity(21, pop30d = 3_000.0, pop30dPct = 17.6),
+        )
+        val flat = s(22, "Flat", listOf("Drama"), popularity = 20_000).copy(delta = StatsDeltaEntity(22, pop30d = 50.0, pop30dPct = 0.3))
+        val items = Recommender(listOf(hot, rising, flat), onlyMomentum).recommend(emptyList(), emptySet()).items
+        assertEquals(21, items.first().series.anilistId)
+        assertTrue(items.first().reasons.any { it == "AniList popularity up 18% this month" }, items.first().reasons.toString())
+        val f = items.first { it.series.anilistId == 22 }
+        assertTrue(f.reasons.none { "popularity up" in it })
+    }
+
+    @Test fun sevenDayChangeIsUsedBeforeThirtyDaysExist() {
+        assertEquals(700.0 * 30 / 7 / 11_000, Recommender.growth(null, 700.0, 10_000, 1000.0)!!, 1e-12)
+        assertEquals(3000.0 / 11_000, Recommender.growth(3000.0, 700.0, 10_000, 1000.0)!!, 1e-12)
+        assertEquals(null, Recommender.growth(null, null, 10_000, 1000.0))
+    }
+
+    @Test fun followsGrowthCanBeTheReason() {
+        val onlyMomentum = RecConfig(weights = ComponentWeights(0.0, 0.0, 0.0, 0.0, 0.0, 1.0))
+        val a = s(30, "Followed", listOf("Drama"), popularity = 500).copy(
+            stats = SourceStats(mdFollows = 4_000), delta = StatsDeltaEntity(30, follows7d = 400.0, follows7dPct = 11.1),
+        )
+        val b = s(31, "Other", listOf("Drama"), popularity = 500).copy(
+            stats = SourceStats(mdFollows = 4_000), delta = StatsDeltaEntity(31, follows7d = 4.0, follows7dPct = 0.1),
+        )
+        val top = Recommender(listOf(a, b), onlyMomentum).recommend(emptyList(), emptySet()).items.first()
+        assertEquals(30, top.series.anilistId)
+        assertTrue(top.reasons.contains("MangaDex follows up 11% this week"), top.reasons.toString())
     }
 }

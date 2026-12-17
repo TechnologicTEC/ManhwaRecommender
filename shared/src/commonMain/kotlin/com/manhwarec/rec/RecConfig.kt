@@ -63,4 +63,10 @@ data class RecConfig(
     val overlapShrink: Double = 3.0,
     /** Below this similarity a series isn't named in a "similar to" reason. */
     val reasonSimilarity: Double = 0.45,
+    /**
+     * Momentum from our own history: monthly gain / (current size + this), so a small series needs a
+     * real jump to count, not just +5 members. One for AniList members, one for MangaDex follows.
+     */
+    val momentumPopularityPrior: Double = 1000.0,
+    val momentumFollowsPrior: Double = 300.0,
 )
