@@ -96,8 +96,12 @@ class RetryFinder(private val rec: Recommender) {
         val ratedBefore = (muBefore != null && muBefore >= cfg.muMin) || (m.alMean != null && m.alMean >= cfg.alMin)
         val muUp = known && m.muBayesian != null && st?.muBayesian != null && st.muBayesian - m.muBayesian >= cfg.muUp - 1e-9
         val alUp = known && m.alMean != null && alNow != null && alNow - m.alMean >= cfg.alUp
+        // Newly over the bar, per source, and only when that source's number was known when you tried it:
+        // a score that simply wasn't there then (MangaUpdates is fetched weekly for most series) isn't an improvement.
+        val muNewly = known && muRated && m.muBayesian != null && m.muVotes != null && !(muBefore != null && muBefore >= cfg.muMin)
+        val alNewly = known && alRated && m.alMean != null && m.alMean < cfg.alMin
         if (muRated || alRated) signals += RetrySignal.RATED
-        if (muUp || alUp || (known && (muRated || alRated) && !ratedBefore)) changed = true
+        if (muUp || alUp || ((muNewly || alNewly) && !ratedBefore)) changed = true
         when {
             muUp && st?.muBayesian != null -> changes += "Now rated ${fmt1(st.muBayesian)} on MangaUpdates (was ${fmt1(m.muBayesian!!)})"
             alUp -> changes += "AniList score now $alNow% (was ${m.alMean}%)"

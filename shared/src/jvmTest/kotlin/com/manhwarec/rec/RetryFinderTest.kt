@@ -187,6 +187,17 @@ class RetryFinderTest {
         assertEquals(emptyList(), find(listOf(t to mark(t, daysAgo = 10, baseline = false))).ids())
     }
 
+    @Test fun missingMangaUpdatesBaselineIsNotAChange() {
+        // Baseline taken on a night MangaUpdates had no score for it; it has one now. Unknown before is not "improved".
+        val t = s(10, listOf("Idol"), mu = 8.5, votes = 100)
+        assertEquals(emptyList(), find(listOf(t to mark(t, daysAgo = 10, mu = null))).ids())
+    }
+
+    @Test fun missingAniListBaselineIsNotAChange() {
+        val t = s(10, listOf("Idol"), mean = 84, mu = null)
+        assertEquals(emptyList(), find(listOf(t to mark(t, daysAgo = 10, mean = null))).ids())
+    }
+
     @Test fun newlyClearingTheBarIsAChange() {
         val t = s(10, listOf("Idol"), mu = 8.05)
         val pick = find(listOf(t to mark(t, daysAgo = 10, mu = 7.95))).items.single()
