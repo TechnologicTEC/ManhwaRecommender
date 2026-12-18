@@ -1,6 +1,7 @@
 package com.manhwarec.rec
 
 import com.manhwarec.catalog.CatalogSeries
+import com.manhwarec.model.SeriesRecord
 import com.manhwarec.rec.ComponentWeights.Companion.COMMUNITY
 import com.manhwarec.rec.ComponentWeights.Companion.MOMENTUM
 import com.manhwarec.rec.ComponentWeights.Companion.NEIGHBOURS
@@ -38,6 +39,7 @@ data class GenreShare(val genre: String, val share: Double, val catalogueCount: 
  * score is a weighted sum of six parts, and the reasons are the parts that contributed most.
  */
 class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig = RecConfig()) {
+    val config: RecConfig get() = cfg
     private val byId: Map<Int, CatalogSeries> = catalog.associateBy { it.anilistId }
     private val features = FeatureSpace(catalog.map { it.record }, cfg)
     private val vectors: Map<Int, SparseVec> = catalog.associate { it.anilistId to features.vector(it.record) }
@@ -105,6 +107,11 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
         limit: Int = 20,
         /** False skips writing reasons (the evaluation ranks every series and never shows them). */
         explain: Boolean = true,
+        /**
+         * Keep only these series in the result. Everything is still scored, so each part stays a percentile
+         * within the whole pool. Only "Worth another try" uses this; recommendation lists never do.
+         */
+        onlyIds: Set<Int>? = null,
     ): RecResult {
         val weighted = library.mapNotNull { item ->
             val rec = item.record ?: return@mapNotNull null
@@ -231,7 +238,7 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
             Triple(i, score, comps)
         }.sortedByDescending { it.second }
 
-        val items = scored.take(limit).map { (i, score, comps) ->
+        val items = scored.filter { onlyIds == null || raws[it.first].s.anilistId in onlyIds }.take(limit).map { (i, score, comps) ->
             val r = raws[i]
             Recommendation(r.s, score, comps, if (explain) explain(r.s, comps, r.near, r.communityFrom, r.muGain, profile) else emptyList())
         }
@@ -285,6 +292,29 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
         // Only parts that actually moved the score are given as reasons.
         return reasons.filter { it.first > 0.0 }.sortedByDescending { it.first }.take(3).map { it.second }
             .ifEmpty { listOf("Popular and well rated among Korean series you haven't read") }
+    }
+
+    /** A catalogue series by AniList ID, or null when the catalogue doesn't have it. */
+    fun series(anilistId: Int): CatalogSeries? = byId[anilistId]
+
+    /** How alike a catalogue series is to another series (0 when nothing is shared). Null if it isn't in the catalogue. */
+    fun similarityTo(anilistId: Int, other: SeriesRecord): Double? {
+        val v = vectors[anilistId] ?: return null
+        return similarity(v, vectors[other.anilistId] ?: features.vector(other))
+    }
+
+    /**
+     * Why a series counts as rising, in words: our own 7/30-day growth, a climb up MangaUpdates' monthly
+     * chart, or AniList's trending list. Null when there's nothing to show.
+     */
+    fun momentumLine(s: CatalogSeries): String? {
+        growthReason(s)?.let { return it }
+        val st = s.stats
+        val gain = muMonthlyGain(s)
+        if (gain != null && gain >= 0.25 && st?.muOldRankMonth != null && st.muRankMonth != null) {
+            return "Climbing MangaUpdates' monthly chart: #${st.muOldRankMonth} -> #${st.muRankMonth}"
+        }
+        return if ((s.record.trending ?: 0) > 0) "Trending on AniList right now" else null
     }
 
     /** Cosine similarity shrunk by how many features the two series actually share. */

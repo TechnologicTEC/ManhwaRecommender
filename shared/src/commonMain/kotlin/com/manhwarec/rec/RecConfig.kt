@@ -77,4 +77,37 @@ data class RecConfig(
      */
     val momentumPopularityPrior: Double = 1000.0,
     val momentumFollowsPrior: Double = 300.0,
+    /** "Worth another try": when a Tried series comes back. A config file saved before 2.2 gets these defaults. */
+    val retry: RetryConfig = RetryConfig(),
+)
+
+/** Thresholds for "Worth another try". Nothing here looks at your own chapter count. */
+@Serializable
+data class RetryConfig(
+    /** Highly rated: MangaUpdates Bayesian at least this, with at least [muMinVotes] votes... */
+    val muMin: Double = 8.0,
+    val muMinVotes: Int = 50,
+    /** ...or AniList mean score at least this. */
+    val alMin: Int = 80,
+    /** Trending: the recommender's momentum part (a 0–1 percentile in the pool) at least this. */
+    val momentumMin: Double = 0.9,
+    /**
+     * Very close: similarity to a favourite at least this. Measured on the real library (Dec 2026, 6 finished
+     * series): about 0.8% of the catalogue reaches 0.4, 7% reaches 0.35, and nothing reaches 0.6.
+     */
+    val closeSimilarity: Double = 0.4,
+    /** A favourite: rated at least this, or Completed without a rating. */
+    val favouriteRating: Int = 8,
+    /** New chapters: the catalogue's total at least this much above the total when you tried it. */
+    val newChapters: Int = 20,
+    /** Changes since you tried it that count. */
+    val muUp: Double = 0.2,
+    val alUp: Int = 3,
+    val growthPct: Double = 10.0,
+    val growthMinMembers: Int = 1000,
+    val growthMinFollows: Int = 300,
+    /** With nothing changed, a series still comes back once you tried it at least this long ago. */
+    val coolOffDays: Int = 90,
+    /** "Not now" hides a series for this long. */
+    val snoozeDays: Int = 60,
 )
