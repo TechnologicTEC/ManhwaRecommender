@@ -1,6 +1,6 @@
 # v2 visual redesign
 
-Status: **built** as version 2.0 (see `docs/plan.md`, "v2 — visual redesign", for what was built and where it differs from this note).
+Status: **built** as version 2.0 (see `docs/plan.md`, "v2 — visual redesign", for what was built and where it differs from this note). Version 2.1 added status colours and the Sort dropped & on-hold screen: see [Added in 2.1](#added-in-21) (not in Figma).
 
 Figma file: <https://www.figma.com/design/KfHGwiMRuTaAqrIS8w6Nnq>
 
@@ -119,7 +119,7 @@ Every screen keeps everything v1 shows and does; only the look and arrangement c
 
 **My Library**
 - Header: "Library", a search button, and a star button with a badge showing how many series wait for a rating (opens Rate Finished).
-- Status chips with counts: All, Reading, Completed, On-hold, Dropped, Plan to Read. Then the sort and rating pickers and a grid/list toggle.
+- Status chips with counts: All, Reading, Completed, On-hold, Tried, Dropped, Plan to Read (2.1 adds Tried and a status dot on each chip). Then the sort and rating pickers and a grid/list toggle.
 - **3-column cover grid**: rating badge on the cover, a reading-progress bar (sage when completed, terracotta while reading), title, and "Status · ch N". The list view keeps v1's rows for anyone who prefers it.
 - An **Add** button floats at the bottom right. Tap a cover to edit it, as now.
 - **Empty library**: a fan of three cover shapes with a book icon, "Your library is empty", an explanation, **Import MangaFire CSV**, and "Add a series".
@@ -139,6 +139,37 @@ Every screen keeps everything v1 shows and does; only the look and arrangement c
 - One list card: Import from MangaFire, Export library backup, Restore a backup, Not interested (count), Removed series (count). Each row opens today's screen or section.
 
 **States sheet**: the chart with not enough history (a ghost dashed line under a "Not enough history yet" message), the already-in-library card, the hidden card, the Undo snackbar, and the catalogue-loading placeholder.
+
+## Added in 2.1
+
+Not drawn in Figma; built straight in Compose in the v2 style.
+
+### Status colours
+
+Each library status has a colour, shown only as a dot next to the status's name (never on its own): the Library filter chips (the dot turns white on the selected terracotta chip), the grid tiles' "Status · ch N" line and list rows, the status chips on Edit and Add, the Add-to-library dialog, and the Series Detail "In your library" card. Plan to Read is a ring rather than a filled dot (nothing read yet). They live in `ExtendedColors.status`.
+
+| Status | Light | Dark | Why this colour |
+|---|---|---|---|
+| Reading | `#9C3D24` | `#E59A80` | Terracotta, as the reading-progress bar |
+| Completed | `#4E6B4A` | `#A8C3A3` | Sage, as the completed progress bar |
+| On-hold | `#7E5D10` | `#E9B872` | Ochre, the star's gold family |
+| **Tried** | `#3F6385` | `#9DBAD6` | Slate blue: the only cool colour, so it can't be mistaken for On-hold's ochre or Dropped's grey |
+| Dropped | `#6A6257` | `#A69D90` | Ink muted |
+| Plan to Read | `#6A6257` ring | `#A69D90` ring | Ink muted, outline only |
+
+Contrast: every status colour is at least 4.5:1 on paper, surface and surface-high in its mode (lowest: On-hold 4.8:1 and Tried 4.9:1 on light surface-high; dark mode is 5.6:1 or more), so they'd pass as text; dots next to a label only need 3:1.
+
+### Sort dropped & on-hold
+
+Pushed screen, the Rate Finished pattern. Opened from a tonal **Sort dropped & on-hold (N)** button above the Library grid while the Dropped or On-hold filter is on, and from a Settings row with the count.
+
+- Top bar: back, "Dropped & on-hold", and **Undo** once something has been decided.
+- Segment progress bar, then "3 of 12 · 9 to go".
+- Card: cover 156×226 with the terracotta glow, the title (3 lines max), "Now ● Dropped", and up to four genres plus the start year. No chapter count: those are unreliable and must not steer the choice. Swipe the card to skip.
+- "Where does it belong?" and three full-width 64 dp buttons on surface-high (20 dp corners), each a 14 dp status dot, the name in Title and a one-line meaning: **Tried** "Sampled it, not hooked yet. Might come back.", **Dropped** "Not for me.", **On-hold** "Hooked, just paused for now." All three look the same: nothing is pre-selected or suggested.
+- **Skip for now** and "Swipe the card to skip".
+- After each choice a snackbar ("Lookism" is now Tried / Kept as Dropped) with **Undo**.
+- At the end: "All sorted" with counts per status ("Tried 5 · Dropped 3 · On-hold 1") and how many were skipped; "Nothing to sort" when there are no Dropped or On-hold series.
 
 ## What building it in Compose involves
 

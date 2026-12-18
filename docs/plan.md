@@ -6,6 +6,7 @@ A personal, sideloaded Android app that recommends Korean manhwa you haven't rea
 ### Decisions you made in this session
 - Recommend **Korean manhwa only** (AniList `countryOfOrigin = KR`). Non-KR titles you read still shape your taste. Country is a config value so manhua/manga can be added later.
 - **Plan to Read** is a 5th editable status; it's excluded from recommendations and has **no taste weight**.
+- **Tried** (added in 2.1) is a 6th status: "sampled, not hooked yet, might come back", for series read for roughly 10 chapters or fewer without getting hooked. Dropped (−0.8) was too harsh for these (some favourites only clicked on a second try) and On-hold (+0.1) wrongly read as mildly positive. Tried is mildly negative (**−0.3**, configurable), never recommended, never set by an import and never inferred from chapter counts.
 - Repo is **public** (unlimited GitHub Actions minutes). Your CSV and library are never committed: `data/import/` is git-ignored.
 - Ratings are **1–10**.
 - Re-import **raises chapters read if the export is higher, even after a manual edit**; it never lowers them, and never touches status, rating or any other field of an existing series.
@@ -14,7 +15,7 @@ A personal, sideloaded Android app that recommends Korean manhwa you haven't rea
 ### MangaFire export format (personal exports live in git-ignored `data/import/`)
 - Columns: `title, chapter, folder, url_mal, url_al, url_mu` — status is in `folder`; `chapter` is always an integer.
 - `folder` values, exact strings: `Reading`, `Completed`, `On-Hold`, `Dropped`, `Plan to Read`.
-- Mapping: `Reading→READING`, `Completed→COMPLETED`, `On-Hold→ON_HOLD`, `Dropped→DROPPED`, `Plan to Read→PLAN_TO_READ`. Any other value → review list, never guessed.
+- Mapping: `Reading→READING`, `Completed→COMPLETED`, `On-Hold→ON_HOLD`, `Dropped→DROPPED`, `Plan to Read→PLAN_TO_READ`. Any other value → review list, never guessed. MangaFire has no Tried folder, so nothing maps to `TRIED`.
 - Link formats: `https://anilist.co/manga/<int>`, `https://myanimelist.net/manga/<int>`, `https://mangaupdates.com/series/<base36 slug>`.
 - **Verified:** the MangaUpdates slug decoded from base36 *is* the API `series_id` (tested against the live API).
 - Some rows lack an AniList link, a few lack MAL, and occasionally a row has no links at all.
@@ -114,7 +115,7 @@ flowchart TD
 Two SQLite files on the phone, plus `history.db` on the server.
 
 **`user.db` (phone, master copy, backed up)**
-- `library_entry` — `anilist_id PK` (or provisional key, see risks), `status` (READING/COMPLETED/ON_HOLD/DROPPED/PLAN_TO_READ), `chapters_read`, `rating` (1–10, nullable), `status_source`/`chapters_source` (`import`/`user`), `added_at`, `updated_at`, `rating_updated_at`, `notes`
+- `library_entry` — `anilist_id PK` (or provisional key, see risks), `status` (READING/COMPLETED/ON_HOLD/TRIED/DROPPED/PLAN_TO_READ, stored as text), `chapters_read`, `rating` (1–10, nullable), `status_source`/`chapters_source` (`import`/`user`), `added_at`, `updated_at`, `rating_updated_at`, `notes`
 - `library_tombstone` — `anilist_id`, `removed_at` (removed series are not re-added by re-import; the import summary lists them with "restore")
 - `series_ids` — `anilist_id PK`, `mal_id`, `mu_series_id`, `mu_slug`, `mangadex_uuid`, `resolved_by` (link/derived/fuzzy/manual), `confidence`
 - `series_title` — `anilist_id`, `title`, `normalised`, `source` (anilist_english/romaji/native/synonym, mu_associated, mangafire), `is_display`
@@ -164,8 +165,8 @@ MangaUpdates tiers (built in Phase 2): **daily** = AniList status RELEASING, sta
 
 **Library weight per series** (config file, tuned by the eval):
 - Rated: `w = (rating − 5.5) / 4.5 × 2.0` → about −2 … +2. Dominant signal; status adds only ±0.1.
-- Unrated: Completed **+1.0** (regardless of chapters), Reading **+0.8**, On-hold **+0.1**, Plan to Read **0**, Dropped **−0.8**.
-- Dropped depth nudge: at most ±0.1, only when chapters > 0 and the total is known; 0 chapters means "unknown", never "dropped immediately".
+- Unrated: Completed **+1.0** (regardless of chapters), Reading **+0.8**, On-hold **+0.1**, Plan to Read **0**, Tried **−0.3**, Dropped **−0.8** (`RecConfig.statusWeights`; a status missing from a saved config uses its default).
+- Dropped depth nudge: at most ±0.1, only when chapters > 0 and the total is known; 0 chapters means "unknown", never "dropped immediately". Dropped only: never for Tried.
 - Chapters read otherwise unused. Nothing is inferred from low/zero counts.
 
 **Candidate score** (each part normalised 0–1, weighted sum):
@@ -182,7 +183,7 @@ MangaUpdates tiers (built in Phase 2): **daily** = AniList status RELEASING, sta
 
 **Reasons:** built from the top contributing parts, e.g. "Similar to X and Y you're reading · AniList users who liked Z recommend it · popularity up 18% this month".
 
-**Evaluation before anything heavier** (`cli eval`): hide a random 20% of positive titles (Completed + Reading, since Completed alone is too few), rebuild the profile from the rest, check how many hidden titles land in the top 20/50 (hit-rate), repeat 10×, compare against a popularity-only baseline; also check Dropped titles rank low. Weights are tuned to beat the baseline. Only if this plateaus do we consider heavier models.
+**Evaluation before anything heavier** (`cli eval`): hide a random 20% of positive titles (Completed + Reading, since Completed alone is too few), rebuild the profile from the rest, check how many hidden titles land in the top 20/50 (hit-rate), repeat 10×, compare against a popularity-only baseline; also check Dropped titles rank low. Tried titles are neither hidden positives nor counted as Dropped; `mr eval` reports where they land on a separate line (the phone's tuning skips that, it adds a ranking per series). Weights are tuned to beat the baseline. Only if this plateaus do we consider heavier models.
 
 ## 7. Risks and unknowns
 - **Missing links** (some rows lack AL; some have none): derive via MAL→AniList, MU→MangaDex map, then fuzzy search; otherwise review list.
@@ -239,6 +240,17 @@ MangaUpdates tiers (built in Phase 2): **daily** = AniList status RELEASING, sta
   - *Large text*: checked at 130% and 200%. The hero's dark gradient moves up with the text, and the bottom-bar labels stop growing at 1.5×.
   - *Tests*: Compose UI tests (`app/src/androidTest`) for chips, the segmented control, the hero card and tile menu, the chart, and the four-tab navigation with Import from Library and Settings. Debug builds use the app id `com.manhwarec.app.debug` so they install beside the release.
   - *Release*: version 2.0 (code 4), same signing key as 1.0, installs over it with the library intact (checked on the emulator). `dist\ManhwaRecommender-2.0.apk`.
+
+**2.1 — the Tried status** (built, version 2.1): a sixth status for series sampled without getting hooked, and a flow to re-sort existing Dropped and On-hold series.
+  As built:
+  - *Status and weight*: `LibraryStatus.TRIED` ("Tried"), listed between On-hold and Dropped. Default weight −0.3 in `DEFAULT_STATUS_WEIGHTS`/`RecConfig.statusWeights`; `libraryWeight` falls back to the default when a saved `rec-config.json` (CLI or phone) predates Tried, so it never silently becomes 0. A rating dominates as for every status (nudge −0.1, as for any negative status). The drop-depth nudge stays Dropped-only. Genre order counts only positive weights, so Tried doesn't count.
+  - *Data*: status is a text column, so no database migration. Re-import and restore never change an existing status (`LibraryMerger`), Tried included. Backups keep format 1: a 2.1 backup restores in 2.1 with Tried intact; restored into 2.0, Tried rows are skipped as "unreadable" (2.0 doesn't know the name) and the rest restores. Raising the format number would have made 2.0 refuse the whole file. Older backups restore in 2.1 unchanged.
+  - *Sort dropped & on-hold* (`SortScreen.kt`): Dropped and On-hold series (`toSort()`, most recently updated first) one card at a time: cover, title, "Now ● Dropped", genres and year; three equal buttons (Tried, Dropped, On-hold) with a one-line meaning each, plus Skip and swipe-to-skip. No pre-selection; chapter counts aren't shown. Picking the current status keeps it without a write. A change goes through `LibraryEditor.setStatus` (marked `user`); Undo (top bar and snackbar) uses `putBack`, which restores the entry exactly, including its old `updatedAt`, so it returns to the same place in the queue. Opened from a button above the Library grid when the Dropped or On-hold filter is on, and from Settings (with the count).
+  - *Status dots*: each status got a colour (v2 Paper family) shown as a dot next to its name; Tried is slate blue `#3F6385` / `#9DBAD6` (see the design note).
+  - *CLI*: `mr review`'s status prompt has `t` = Tried; `mr library` lists counts in the app's order; `mr eval` adds the Tried line.
+  - *Tests*: `TriedStatusTest` (merge rules, backup round-trip, old and unknown-status backups, the sort queue, setStatus/putBack), weight and evaluator tests, and UI tests for the sort card, the status chips and the Settings entry.
+  - *Release*: version 2.1 (code 5), same key; installed over 2.0 on the emulator with the library intact. `dist\ManhwaRecommender-2.1.apk`.
+  - *Possible later feature, not built*: a "worth another try" list that brings back Tried series that have since become highly rated, trending, or very close to your favourites.
 
 ## Verification
 - Unit tests (`./gradlew :shared:jvmTest`) for import, ID resolution, matcher, merge rules, scoring.
