@@ -1,6 +1,6 @@
 # v2 visual redesign
 
-Status: **built** as version 2.0 (see `docs/plan.md`, "v2 — visual redesign", for what was built and where it differs from this note). Version 2.1 added status colours and the Sort dropped & on-hold screen: see [Added in 2.1](#added-in-21) (not in Figma).
+Status: **built** as version 2.0 (see `docs/plan.md`, "v2 — visual redesign", for what was built and where it differs from this note). Version 2.1 added status colours and the Sort dropped & on-hold screen: see [Added in 2.1](#added-in-21). Version 2.2 added Worth another try: see [Added in 2.2](#added-in-22). Neither is in Figma.
 
 Figma file: <https://www.figma.com/design/KfHGwiMRuTaAqrIS8w6Nnq>
 
@@ -170,6 +170,27 @@ Pushed screen, the Rate Finished pattern. Opened from a tonal **Sort dropped & o
 - **Skip for now** and "Swipe the card to skip".
 - After each choice a snackbar ("Lookism" is now Tried / Kept as Dropped) with **Undo**.
 - At the end: "All sorted" with counts per status ("Tried 5 · Dropped 3 · On-hold 1") and how many were skipped; "Nothing to sort" when there are no Dropped or On-hold series.
+
+## Added in 2.2
+
+Not drawn in Figma; built straight in Compose from the existing pieces (`AppCard`, `CoverBox`, `ReasonLine`, `StatusDot`, the pill buttons, `SectionTitle`, `AppTopBar`, the v2 snackbar). No new colours: Tried keeps its slate-blue dot.
+
+### Worth another try
+
+Brings back series you marked Tried once there's a good reason (see `docs/superpowers/specs/2026-12-18-worth-another-try-design.md`). The only place a library series is ever suggested; For You and Genres still never show them.
+
+**The card** (`RetryCard`, shared by both places below): a 20 dp-corner surface card, 12 dp padding.
+- Top row: cover 84×120 (12 dp corners), then the title (Title, 16/22, 2 lines max), "● Tried 4 months ago" (slate dot, Caption in ink muted), and up to three reason lines with sage sparkles in ink. Things that changed since you tried it come first ("Now rated 8.3 on MangaUpdates (was 7.5)", "42 new chapters since you tried it", "AniList popularity up 25% since you tried it"), then "Rated 8.5 on MangaUpdates (715 votes)", "Climbing MangaUpdates' monthly chart: #129 → #82", "Very close to X you rated 9".
+- Bottom row: **Start reading again** (filled terracotta, 40 dp, fills the space; no icon, so it fits on one line at 411 dp and wraps tidily to two at 360 dp), **Not now** (tonal), and a ⋯ button whose menu has **Don't suggest again** (hide icon).
+- Tap the card for Series Detail (it shows the "In your library · Tried" card, as for any library series).
+
+**For You section**, after #20: "Worth another try" (section title, 20) with **See all (N)** as a terracotta text button on the right, then "Series you tried that have a reason for another go" (Caption, muted), then up to three cards in one full-width column. Not shown at all when there's nothing to bring back.
+
+**Full screen** (pushed, "Worth another try" top bar): a one-line explanation, then every pick (up to 20). Empty: "Nothing to bring back right now" with when series appear ("Something has to change first, or 3 months pass"), plus how many are waiting out the 3 months.
+
+**Actions**, each with a snackbar and **Undo**: Start reading again → "\"X\" is back in Reading" (status Reading, as your own edit); Not now → "Hidden for 60 days"; Don't suggest again → "Won't suggest \"X\" again". The card leaves the list at once.
+
+**Other ways in**: a tonal **Worth another try (N)** button (sparkle icon) above the Library grid while the Tried filter is on, like Sort dropped & on-hold; and a Settings row **Hidden from Worth another try (N)** opening the same list page as Not interested, each with **Show again**.
 
 ## What building it in Compose involves
 

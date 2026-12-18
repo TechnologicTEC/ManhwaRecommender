@@ -123,7 +123,8 @@ Two SQLite files on the phone, plus `history.db` on the server.
 - `import_run` — `id`, `file_name`, `file_hash`, `imported_at`, counts (added/raised/skipped/review)
 - `import_row` — `run_id`, raw row JSON, `outcome`, `anilist_id`, `message`
 - `review_item` — `id`, `run_id`, `raw_title`, `reason` (no_links/conflict/low_confidence/unknown_status), `candidates_json` (id, titles, score), `resolved_anilist_id`, `resolved_at`
-- `feedback` — `anilist_id`, `kind` (NOT_INTERESTED / ADDED_FROM_REC), `created_at`
+- `feedback` — `anilist_id`, `kind` (NOT_INTERESTED / ADDED_FROM_REC / RETRY_SNOOZED / RETRY_NEVER), `created_at`
+- `tried_mark` (2.2) — `series_key PK`, `tried_at`, and the series' public numbers then: `baseline_at`, AniList mean and popularity, MU Bayesian and votes, MangaDex follows, the catalogue's chapter total
 
 **`catalog.db` (phone, read-only, replaced nightly; built by Actions)**
 - `series` — `anilist_id PK`, `display_title`, `country`, `format`, `popularity`, `record_json` (full AniList record: status, chapters, start year, adult flag, cover, synopsis, genres, tags with rank, community recommendations), `updated_at`
@@ -250,7 +251,19 @@ MangaUpdates tiers (built in Phase 2): **daily** = AniList status RELEASING, sta
   - *CLI*: `mr review`'s status prompt has `t` = Tried; `mr library` lists counts in the app's order; `mr eval` adds the Tried line.
   - *Tests*: `TriedStatusTest` (merge rules, backup round-trip, old and unknown-status backups, the sort queue, setStatus/putBack), weight and evaluator tests, and UI tests for the sort card, the status chips and the Settings entry.
   - *Release*: version 2.1 (code 5), same key; installed over 2.0 on the emulator with the library intact. `dist\ManhwaRecommender-2.1.apk`.
-  - *Possible later feature, not built*: a "worth another try" list that brings back Tried series that have since become highly rated, trending, or very close to your favourites.
+  - *Later feature*: built in 2.2 as "Worth another try" (below).
+
+**2.2 — Worth another try** (built, version 2.2): an optional list that brings back Tried series when there's a good reason. Design: [`docs/superpowers/specs/2026-12-18-worth-another-try-design.md`](superpowers/specs/2026-12-18-worth-another-try-design.md); build plan next to it in `plans/`.
+  As built:
+  - *The exception*: the only place a library series is suggested, Tried only. For You and By Genre are unchanged (a test checks both still leave Tried out).
+  - *Data*: `user.db` version 2 adds `tried_mark` by a Room auto-migration (a new table only); checked by a test that opens a version-1 file built from `schemas/.../1.json`, and on the emulator by installing 2.2 over 2.1 with the library intact. `LibraryEditor` starts a fresh mark when a series becomes Tried (Edit, Sort, Add); Undo (`putBack`) keeps the old one. `TriedMarks.sync` (run before each list) gives series marked Tried in 2.1 their entry's `updatedAt` and fills each missing baseline once from the catalogue. Not now / Don't suggest again are `feedback` kinds, so no migration. Backups stay format 1 with an optional `tried` list; 2.1 ignores it, and restore never replaces a mark the device has.
+  - *Selection* (`RetryFinder`, thresholds in `RecConfig.retry`): the normal recommender scores the whole pool with Tried series taken out of the profile and let into the pool (`recommend(onlyIds = …)` keeps only them after scoring, so percentiles are the full pool's). A series shows if it has a reason (rated: MU ≥ 8.0 with ≥ 50 votes or AniList ≥ 80; rising: momentum ≥ 0.9 plus our own growth or an MU monthly climb ≥ 25%; close: similarity ≥ 0.4 to a series rated ≥ 8 or Completed unrated; new chapters: catalogue total ≥ 20 above the baseline) and either something changed since the mark (MU +0.2, AniList +3, newly over the bar, popularity/follows +10% on ≥ 1,000 / ≥ 300, or the new chapters) or the mark is ≥ 90 days old. Snooze 60 days. Ordered by score; For You shows 3, the screen 20.
+  - *Calibration*: on the PC library (6 Completed, no ratings), similarity 0.6 was reached by no catalogue series, 0.4 by 0.8% and 0.35 by 7.4%, so "very close" is 0.4. On a copy with 12 Dropped/On-hold series marked Tried, AniList's trending number alone qualified 9 of 12 (it tracks size, not growth), so it doesn't count as rising here; with that rule 5 of 12 came back, each with a concrete reason.
+  - *App*: `RetryCard`, the For You section after #20 (`RecList` got a `footer`), the pushed screen, the Library Tried-filter button and a Settings list (`RetryScreen.kt`); `RecEngine.retry` caches per library/catalogue/weights/feedback. Actions have Undo.
+  - *CLI*: `mr retry` (says why when the list is empty: no Tried series, none in the catalogue, or waiting out the 3 months).
+  - *Tests*: 43 new unit tests (`TriedMarksTest`, `RetryFeedbackTest`, `RetryFinderTest`, `RetrySessionTest`), 4 new UI tests (`RetryUiTest`): 208 unit and 15 UI tests pass. Checked on the emulator in light and dark, at 411 and 360 dp.
+  - *Release*: version 2.2 (code 6), same key; installed over 2.1 on the emulator with the library intact. `dist\ManhwaRecommender-2.2.apk`.
+  - *Rising* improves as nightly history builds up (7-day changes after ~5 runs, 30-day after ~25).
 
 ## Verification
 - Unit tests (`./gradlew :shared:jvmTest`) for import, ID resolution, matcher, merge rules, scoring.

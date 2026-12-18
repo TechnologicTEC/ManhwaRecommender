@@ -5,7 +5,7 @@ A personal Android app that recommends Korean manhwa I haven't read yet, based o
 - [Plan](docs/plan.md)
 - [Architecture](docs/architecture.md)
 
-Status: Phases 1–5 built: command-line recommender, nightly catalogue on GitHub Actions, and the Android app (library, recommendations, tuning), released as a signed APK. Version 2.0 is the v2 redesign ([design note](docs/design/v2-design.md)): warm "paper" colours in light and dark, big covers, and four tabs. Version 2.1 adds the **Tried** status and **Sort dropped & on-hold** (see [Statuses](#statuses)). See [Install on your phone](#install-on-your-phone).
+Status: Phases 1–5 built: command-line recommender, nightly catalogue on GitHub Actions, and the Android app (library, recommendations, tuning), released as a signed APK. Version 2.0 is the v2 redesign ([design note](docs/design/v2-design.md)): warm "paper" colours in light and dark, big covers, and four tabs. Version 2.1 adds the **Tried** status and **Sort dropped & on-hold** (see [Statuses](#statuses)). Version 2.2 adds **Worth another try**, which brings Tried series back when there's a good reason (see [Worth another try](#worth-another-try)). See [Install on your phone](#install-on-your-phone).
 
 ## Command line
 
@@ -28,6 +28,7 @@ Then, from the repository folder:
 | `.\mr.cmd genres` | Main genres, ordered by how much of your history falls in each. |
 | `.\mr.cmd eval` | Holdout test: hides some series you liked and checks they'd be recommended, against a popularity-only baseline. Also shows where your Dropped and Tried series would land. |
 | `.\mr.cmd eval --tune --save` | Tunes the recommender's weights on your library and keeps them only if they find more hidden series (see [Tuning](#tuning-the-recommender)). |
+| `.\mr.cmd retry` | Worth another try: your Tried series with a good reason for another go, each with why (`-n 5` for fewer). Same list as the app. |
 | `.\mr.cmd library` | Library summary (`--all` lists everything). |
 
 Filters for `recommend`: `--ongoing`, `--completed`, `--min-chapters 100`, `-n 30`, `--why` (score breakdown).
@@ -63,7 +64,7 @@ The app is a signed APK file you install yourself ("sideloading"); it isn't on t
 .\gradlew.bat :app:assembleRelease
 ```
 
-The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). Releases are also copied to `dist\` (`ManhwaRecommender-1.0.apk`, `ManhwaRecommender-2.0.apk`, `ManhwaRecommender-2.1.apk`). Both folders are git-ignored.
+The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). Releases are also copied to `dist\` (`ManhwaRecommender-1.0.apk` … `ManhwaRecommender-2.2.apk`). Both folders are git-ignored.
 
 **Install it, either way:**
 
@@ -76,7 +77,7 @@ The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). Releas
 
 On first start the app downloads the series catalogue (about 9 MB; it waits for a connection if there's none). Then import your MangaFire export: **Library → Import MangaFire CSV** (shown while the library is empty) or **Settings → Import from MangaFire**.
 
-**Updating:** build again and install the new APK the same way, over the old one. Your library, ratings and settings stay. This only works with the same signing key (below). As a precaution, save a backup first (**Settings → Export library backup**). To update to 2.1, install `dist\ManhwaRecommender-2.1.apk` over 2.0 (or 1.0). Backups made before 2.1 restore in 2.1 as before. One catch the other way: version 2.0 doesn't know Tried, so if you restore a 2.1 backup into 2.0, its Tried series are skipped (counted as "unreadable"); everything else restores.
+**Updating:** build again and install the new APK the same way, over the old one. Your library, ratings and settings stay. This only works with the same signing key (below). As a precaution, save a backup first (**Settings → Export library backup**). To update to 2.2, install `dist\ManhwaRecommender-2.2.apk` over 2.1 (or any earlier version). 2.2 adds one table to `user.db` (when each series became Tried); nothing already there changes. Backups made before 2.2 restore as before. A 2.2 backup also restores in 2.1: 2.1 ignores the Tried dates and the Not now / Don't suggest again choices, and keeps everything else. (Version 2.0 doesn't know Tried at all, so restoring a 2.1 or 2.2 backup there skips the Tried series as "unreadable".)
 
 **If you installed a test (debug) build before:** a release build can't be installed over it, because they're signed with different keys. In the old app, **Settings → Export library**, then uninstall it, install the release APK and **Settings → Restore a backup**.
 
@@ -107,6 +108,7 @@ What it does so far:
 - **Sort dropped & on-hold** (a button above the Library when you filter by Dropped or On-hold, and a row in Settings): your Dropped and On-hold series one card at a time (cover, title, genres), with big **Tried**, **Dropped** and **On-hold** buttons and **Skip for now** (or swipe the card away). Nothing is chosen for you, and chapter counts aren't shown or used. A change counts as your own edit, so a re-import never changes it back. It shows how many are left, and **Undo** (top right, or on the message) takes back the last choice.
 - **Import** (opened from the empty Library or **Settings → Import from MangaFire**): pick your MangaFire CSV. Same rules as `mr import`: new series are added, chapters only go up, statuses and ratings you set are never changed. Rows it can't match with confidence wait in a review list where you pick the series or leave it out. Importing the same file again won't ask about those rows a second time, unless a row has changed (for example, it gained a link). It looks every series up online, so a large export takes a few minutes; the screen stays on meanwhile.
 - **Settings**: the catalogue card (when it was built and last checked, **Refresh data now**), then one list: **Import from MangaFire**, **Sort dropped & on-hold** (with how many there are), **Export library backup** and **Restore a backup** as a JSON file (restoring a saved copy follows the same rules as a re-import), **Recommender weights** (see [Tuning](#tuning-the-recommender)), **Not interested** (each with **Show again**) and **Removed series** (each with **Allow again**).
+- **Worth another try**: a section at the end of For You (up to 3, with **See all**), also opened from the Library's Tried filter. It brings back series you marked Tried once there's a good reason. See [Worth another try](#worth-another-try).
 - **When something's missing or wrong**, the screen says what and offers one next step: the catalogue downloading or waiting for internet (**Open internet settings**), a failed download (**Try again**), a damaged catalogue (**Download it again**), an empty library (**Import MangaFire export**), filters that leave nothing (**Clear filters** / **Show series with any of them**). A note above the lists says when the catalogue is more than 3 days old or a source failed in the last nightly update.
 - A series you kept as **MangaUpdates-only** at import review moves to its AniList entry by itself once AniList adds it (checked after each catalogue download), keeping its status, rating and chapters; if you'd also added the AniList copy, the two are combined.
 
@@ -123,11 +125,27 @@ Each status has a coloured dot next to its name (Library filters and covers, the
 | Dropped | Not for me | away (−0.8) |
 | Plan to Read | Not started | not at all (0) |
 
-A 1–10 rating always counts more than the status. Every series in your library, whatever its status, is left out of recommendations. Tried is only ever set by you: MangaFire exports have no Tried folder, a re-import never changes a status you set, and nothing is guessed from chapter counts. The weights are in `RecConfig.statusWeights`; a weights file saved before 2.1 uses −0.3 for Tried.
+A 1–10 rating always counts more than the status. Every series in your library, whatever its status, is left out of For You and Genres. The one exception is the separate Worth another try list (below), which shows Tried series only. Tried is only ever set by you: MangaFire exports have no Tried folder, a re-import never changes a status you set, and nothing is guessed from chapter counts. The weights are in `RecConfig.statusWeights`; a weights file saved before 2.1 uses −0.3 for Tried.
 
 The chart uses [Vico](https://github.com/patrykandpatrick/vico) (free, open source), the chart library the plan picked.
 
 Where things live on the phone: your library is `user.db`, the only file included in Android's automatic backup to your Google account. The catalogue (`catalog.db`, about 27 MB) is downloaded on first start and then checked each night on Wi-Fi when the battery isn't low; it only downloads when the nightly build changed and its format matches the app, and it is checked against its published checksum before it replaces the old one.
+
+### Worth another try
+
+Some favourites only click on a second attempt. This list (new in 2.2) brings back a series you marked **Tried** when it has a reason now **and** either something changed since you tried it, or you tried it at least 3 months ago. That way something you set aside last week doesn't come straight back.
+
+Reasons (any one is enough):
+- **Highly rated**: MangaUpdates 8.0 or more with at least 50 votes, or AniList 80% or more.
+- **Rising**: in the top 10% of the catalogue for growth, from our own 7/30-day history or a big climb on MangaUpdates' monthly chart. AniList's "trending" number doesn't count on its own: it mostly reflects how big a series already is.
+- **Very close to a favourite**: a series you rated 8 or more, or finished without a rating. The cut-off (0.4) was set from your library: roughly the closest 1% of the catalogue.
+- **New chapters**: the catalogue's chapter total is 20 or more higher than when you tried it. Your own chapter count is never used.
+
+"Something changed" means the rating went up (MangaUpdates +0.2 or AniList +3), it newly cleared the rating bar, AniList popularity or MangaDex follows grew 10% or more, or 20+ new chapters came out. For this the app keeps when each series became Tried and its numbers at that moment (from the catalogue). A series you'd already marked Tried before 2.2 counts from the last time you changed its entry, and its numbers are taken on the first day of 2.2.
+
+On each: **Start reading again** (sets Reading, as your own edit), **Not now** (hides it for 60 days), **⋯ → Don't suggest again** (hides it for good; it stays Tried, and **Settings → Hidden from Worth another try** has **Show again**). All three have Undo. Tapping it opens Series Detail. The thresholds are in `RecConfig.retry`.
+
+"Rising" gets better as the nightly job builds up history: 7-day changes after about 5 runs, 30-day changes after about 25 (around mid-January 2027). Until then it's mostly MangaUpdates' monthly chart.
 
 ## Tuning the recommender
 
