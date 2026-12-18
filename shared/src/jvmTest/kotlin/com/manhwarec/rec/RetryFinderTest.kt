@@ -134,6 +134,22 @@ class RetryFinderTest {
         assertTrue("AniList popularity up 30% this month" in pick.reasons, "${pick.reasons}")
     }
 
+    @Test fun aniListTrendingAloneIsNotEnough() {
+        // Top of AniList's trending number (mostly a measure of size), but not growing by our own history or MangaUpdates.
+        val trendy = filler.map { it.copy(record = it.record.copy(trending = 1)) }
+        val t = s(10, listOf("Idol"), trending = 500)
+        assertEquals(emptyList(), find(listOf(t to mark(t, 100)), catalog = trendy + fav + meh + t).ids())
+    }
+
+    @Test fun mangaUpdatesChartClimbCountsAsTrending() {
+        val t = s(10, listOf("Idol")).let { it.copy(stats = it.stats!!.copy(muRankMonth = 80, muOldRankMonth = 130)) }
+        // Steady on the chart, so the climb ranks in the top of the pool.
+        val climbers = filler.map { it.copy(delta = null, stats = it.stats!!.copy(muRankMonth = 300, muOldRankMonth = 300)) }
+        val pick = find(listOf(t to mark(t, 100)), catalog = climbers + fav + meh + t).items.single()
+        assertEquals(setOf(RetrySignal.TRENDING), pick.signals)
+        assertTrue("Climbing MangaUpdates' monthly chart: #130 -> #80" in pick.reasons, "${pick.reasons}")
+    }
+
     @Test fun growthSinceTriedIsAChange() {
         val t = s(10, listOf("Idol"), mu = 8.5, votes = 60, pop = 2500)
         val pick = find(listOf(t to mark(t, daysAgo = 10, pop = 2000))).items.single()
@@ -204,6 +220,16 @@ class RetryFinderTest {
         val lib = listOf(item(fav, LibraryStatus.READING, 9), item(t, LibraryStatus.TRIED))
         assertFalse(10 in rec.recommend(lib, emptySet(), limit = 100).items.map { it.series.anilistId })
         assertFalse(10 in rec.recommend(lib, emptySet(), RecFilter(genres = setOf("Action")), limit = 100).items.map { it.series.anilistId })
+    }
+
+    @Test fun triedAgoWords() {
+        fun ago(days: Long) = RetryFinder.triedAgo(now - days * day, now)
+        assertEquals("today", ago(0))
+        assertEquals("yesterday", ago(1))
+        assertEquals("12 days ago", ago(12))
+        assertEquals("6 weeks ago", ago(45))
+        assertEquals("4 months ago", ago(125))
+        assertEquals("over a year ago", ago(400))
     }
 
     @Test fun onlyIdsKeepsPercentilesOfFullPool() {

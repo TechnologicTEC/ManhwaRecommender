@@ -32,6 +32,8 @@ import com.manhwarec.rec.EvalReport
 import com.manhwarec.rec.LibraryItem
 import com.manhwarec.rec.MIN_POSITIVES_TO_TUNE
 import com.manhwarec.rec.RecConfig
+import com.manhwarec.rec.RecSession
+import com.manhwarec.rec.RetryFinder
 import com.manhwarec.rec.evaluate
 import com.manhwarec.rec.tuneAndCheck
 import kotlinx.serialization.json.Json
@@ -281,6 +283,37 @@ class EvalCmd : MrCommand("eval", "Holdout test: hide some series you liked and 
                 echo("Saved to data/local/rec-config.json. mr recommend uses it from now on; to use it on the phone,")
                 echo("copy that file to the phone and pick it in Settings -> Recommender weights -> Load from file.")
             }
+        }
+    }
+}
+
+class RetryCmd : MrCommand("retry", "Worth another try: Tried series with a good reason for another go.") {
+    private val limit by option("--limit", "-n").int().default(20)
+
+    override suspend fun AppContext.body() {
+        val catalog = catalog()
+        if (catalog.series.isEmpty()) { echo("No catalogue yet. Run: mr sync  (or mr fetch to build one locally)"); throw ProgramResult(1) }
+        val now = System.currentTimeMillis()
+        val result = RecSession(catalog, config()).retry(userDb, limit, now)
+        val tried = userDb.library().all().count { it.status == LibraryStatus.TRIED.name }
+        if (result.items.isEmpty()) {
+            echo(when {
+                tried == 0 -> "No Tried series in your library. Mark one Tried (mr review, or in the app) and it can come back here."
+                result.triedInCatalogue == 0 -> "None of your $tried Tried series are in the catalogue, so none can be judged."
+                result.coolingOff > 0 -> "Nothing yet. ${result.coolingOff} of your Tried series ${if (result.coolingOff == 1) "has" else "have"} a reason, " +
+                    "but you tried ${if (result.coolingOff == 1) "it" else "them"} recently and nothing has changed since: " +
+                    "they come back after 3 months, or sooner if something changes."
+                else -> "Nothing yet: none of your ${result.triedInCatalogue} Tried series is highly rated, trending, " +
+                    "very close to a favourite or has 20+ new chapters."
+            })
+            return
+        }
+        echo("Worth another try (${result.items.size} of ${result.triedInCatalogue} Tried series)")
+        echo("")
+        result.items.forEachIndexed { i, p ->
+            echo(plain("%2d. %s  [tried %s]".format(i + 1, p.series.record.displayTitle, RetryFinder.triedAgo(p.triedAt, now))))
+            echo(plain("    " + p.reasons.joinToString("  |  ")))
+            echo("    https://anilist.co/manga/${p.series.anilistId}")
         }
     }
 }

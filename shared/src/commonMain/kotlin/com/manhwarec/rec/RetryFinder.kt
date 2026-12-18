@@ -124,9 +124,9 @@ class RetryFinder(private val rec: Recommender) {
             followsPct != null -> changes += "MangaDex follows up ${followsPct.roundToInt()}% since you tried it"
         }
 
-        // Trending now.
+        // Rising now: our own growth or a MangaUpdates chart climb, in the top of the pool.
         if ((comps[MOMENTUM] ?: 0.0) >= cfg.momentumMin) {
-            rec.momentumLine(s)?.let { signals += RetrySignal.TRENDING; others += it }
+            rec.risingLine(s)?.let { signals += RetrySignal.TRENDING; others += it }
         }
 
         // Very close to a favourite.
@@ -147,5 +147,18 @@ class RetryFinder(private val rec: Recommender) {
 
     companion object {
         const val DAY = 86_400_000L
+
+        /** "4 months ago": how long since a series was marked Tried, in words. */
+        fun triedAgo(triedAt: Long, now: Long): String {
+            val days = ((now - triedAt) / DAY).coerceAtLeast(0)
+            return when {
+                days == 0L -> "today"
+                days == 1L -> "yesterday"
+                days < 28 -> "$days days ago"
+                days < 60 -> "${days / 7} weeks ago"
+                days < 365 -> "${days / 30} months ago"
+                else -> "over a year ago"
+            }
+        }
     }
 }

@@ -17,5 +17,5 @@ class Mr : CliktCommand(name = "mr") {
 }
 
 fun main(args: Array<String>) = Mr()
-    .subcommands(ImportCmd(), ReviewCmd(), SyncCmd(), FetchCmd(), RecommendCmd(), GenresCmd(), EvalCmd(), LibraryCmd(), RefreshCmd())
+    .subcommands(ImportCmd(), ReviewCmd(), SyncCmd(), FetchCmd(), RecommendCmd(), GenresCmd(), EvalCmd(), RetryCmd(), LibraryCmd(), RefreshCmd())
     .main(args)

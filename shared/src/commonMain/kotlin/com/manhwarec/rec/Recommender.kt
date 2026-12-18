@@ -304,17 +304,18 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
     }
 
     /**
-     * Why a series counts as rising, in words: our own 7/30-day growth, a climb up MangaUpdates' monthly
-     * chart, or AniList's trending list. Null when there's nothing to show.
+     * Why a series counts as rising, in words: our own 7/30-day growth or a real climb up MangaUpdates'
+     * monthly chart. Null when there's neither. AniList's trending number doesn't count here: it mostly
+     * reflects how big a series already is, not that it's growing.
      */
-    fun momentumLine(s: CatalogSeries): String? {
+    fun risingLine(s: CatalogSeries): String? {
         growthReason(s)?.let { return it }
         val st = s.stats
         val gain = muMonthlyGain(s)
         if (gain != null && gain >= 0.25 && st?.muOldRankMonth != null && st.muRankMonth != null) {
             return "Climbing MangaUpdates' monthly chart: #${st.muOldRankMonth} -> #${st.muRankMonth}"
         }
-        return if ((s.record.trending ?: 0) > 0) "Trending on AniList right now" else null
+        return null
     }
 
     /** Cosine similarity shrunk by how many features the two series actually share. */
