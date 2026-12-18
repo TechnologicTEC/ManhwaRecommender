@@ -1,5 +1,6 @@
 package com.manhwarec.app.data
 
+import com.manhwarec.db.LibraryEntryEntity
 import com.manhwarec.db.UserDatabase
 import com.manhwarec.library.AddOutcome
 import com.manhwarec.library.LibraryBackupService
@@ -64,6 +65,12 @@ class LibraryRepository(private val db: UserDatabase, scope: CoroutineScope) {
     }
 
     suspend fun setRating(key: String, rating: Int?) { editor.setRating(key, rating); refresh() }
+
+    /** Sets just the status, as your edit. Returns the entry as it was, for Undo (null if it's gone). */
+    suspend fun setStatus(key: String, status: LibraryStatus): LibraryEntryEntity? = editor.setStatus(key, status).also { refresh() }
+
+    /** Undo: puts an entry back exactly as it was. */
+    suspend fun putBack(entry: LibraryEntryEntity) { editor.putBack(entry); refresh() }
 
     suspend fun remove(key: String) { editor.remove(key); refresh() }
 

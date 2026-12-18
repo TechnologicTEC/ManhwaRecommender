@@ -51,6 +51,7 @@ import kotlin.reflect.KClass
 @Serializable object ImportRoute
 @Serializable object AddRoute
 @Serializable object RateRoute
+@Serializable object SortRoute
 @Serializable object WeightsRoute
 @Serializable object HiddenRoute
 @Serializable object RemovedRoute
@@ -100,12 +101,14 @@ fun AppNav() {
                     onEdit = { nav.navigate(EditRoute(it)) },
                     onAdd = { nav.navigate(AddRoute) },
                     onRate = { nav.navigate(RateRoute) },
+                    onSort = { nav.navigate(SortRoute) },
                     onImport = toImport,
                 )
             }
             composable<SettingsRoute> {
                 SettingsScreen(
                     onImport = toImport,
+                    onSort = { nav.navigate(SortRoute) },
                     onWeights = { nav.navigate(WeightsRoute) },
                     onHidden = { nav.navigate(HiddenRoute) },
                     onRemoved = { nav.navigate(RemovedRoute) },
@@ -117,6 +120,7 @@ fun AppNav() {
             composable<RemovedRoute> { RemovedScreen(onBack = back) }
             composable<AddRoute> { AddScreen(onBack = back) }
             composable<RateRoute> { RateScreen(onBack = back) }
+            composable<SortRoute> { SortScreen(onBack = back) }
             composable<EditRoute> { e ->
                 EditScreen(e.toRoute<EditRoute>().key, onBack = back, onDetails = { nav.navigate(DetailRoute(it)) })
             }

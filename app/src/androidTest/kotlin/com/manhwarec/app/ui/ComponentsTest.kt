@@ -12,7 +12,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
@@ -27,7 +31,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.manhwarec.catalog.CatalogSeries
 import com.manhwarec.catalog.SeriesTrend
+import com.manhwarec.db.LibraryEntryEntity
 import com.manhwarec.history.Day
+import com.manhwarec.library.LibraryRow
+import com.manhwarec.model.LibraryStatus
 import com.manhwarec.model.SeriesRecord
 import com.manhwarec.model.SeriesTitles
 import com.manhwarec.rec.Recommendation
@@ -115,6 +122,36 @@ class ComponentsTest {
     }
 
     /** Draws the trend chart in both themes and saves the pictures (to look at), checking it renders at all. */
+    @Test fun sortCardOffersTheThreeStatusesAndSkipWithNothingChosen() {
+        val row = LibraryRow(
+            LibraryEntryEntity("al:1", 1, null, "DROPPED", 9, null, "import", "import", 1, 2), "Iron Lotus",
+            SeriesRecord(anilistId = 1, titles = SeriesTitles(english = "Iron Lotus"), country = "KR", startYear = 2020, genres = listOf("Action", "Drama")),
+        )
+        val picked = mutableListOf<LibraryStatus>()
+        var skips = 0
+        rule.setContent { AppTheme { SortCard(row, onPick = { picked += it }, onSkip = { skips++ }) } }
+        rule.onNodeWithText("Iron Lotus").assertIsDisplayed()
+        rule.onNodeWithText("Action · Drama  ·  2020").assertExists()
+        // The chapter count is never shown or used here.
+        rule.onAllNodesWithText("9", substring = true).assertCountEquals(0)
+        listOf("Tried", "Dropped", "On-hold").forEach { label ->
+            rule.onNode(hasContentDescription("Mark as $label", substring = true)).assertIsDisplayed()
+        }
+        rule.onAllNodes(isSelected()).assertCountEquals(0) // nothing pre-selected
+        rule.onNode(hasContentDescription("Mark as Tried", substring = true)).performClick()
+        rule.onNode(hasContentDescription("Mark as On-hold", substring = true)).performClick()
+        rule.onNodeWithText("Skip for now").performClick()
+        assertEquals(listOf(LibraryStatus.TRIED, LibraryStatus.ON_HOLD), picked)
+        assertEquals(1, skips)
+    }
+
+    @Test fun statusChipsIncludeTried() {
+        var chosen: LibraryStatus? = null
+        rule.setContent { AppTheme { StatusChips(selected = null, onSelect = { chosen = it }) } }
+        rule.onNodeWithText("Tried").performClick()
+        assertEquals(LibraryStatus.TRIED, chosen)
+    }
+
     @Test fun trendChartDraws() {
         val start = Day.of(2026, 9, 18)
         val values = (0 until 90).map { i -> if (i % 11 == 5) null else 116_000.0 + i * 60 + sin(i / 4.0) * 900 }

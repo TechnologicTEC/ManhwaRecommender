@@ -59,4 +59,14 @@ class NavigationTest {
         rule.onNodeWithContentDescription("Back").performClick()
         tab("Settings").assertIsSelected()
     }
+
+    @Test fun settingsOpensSortDroppedAndOnHold() {
+        tab("Settings").performClick()
+        rule.onNodeWithText("Sort dropped & on-hold").performClick()
+        rule.onNodeWithText("Dropped & on-hold").assertExists()
+        rule.onNodeWithText("Nothing to sort").assertExists() // the debug build's library is empty
+        rule.onAllNodes(isTab).assertCountEquals(0)
+        rule.onNodeWithContentDescription("Back").performClick()
+        tab("Settings").assertIsSelected()
+    }
 }

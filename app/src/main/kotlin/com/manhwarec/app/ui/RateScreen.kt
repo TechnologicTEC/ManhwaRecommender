@@ -120,7 +120,7 @@ fun RateScreen(onBack: () -> Unit) {
 
 /** One short bar per series in this round; the ones done are terracotta. Past 30 it's one bar. */
 @Composable
-private fun Progress(done: Int, total: Int) {
+internal fun Progress(done: Int, total: Int) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (total <= 30) repeat(total) { i ->
@@ -166,27 +166,32 @@ private fun LibraryRow.readLine(): String {
     return listOfNotNull(status.label, record?.startYear?.toString(), reading).joinToString(" · ")
 }
 
+/** Drag sideways past a third of the width to fling it away and call [onSkip]; less springs back. */
+@Composable
+internal fun Modifier.swipeToSkip(key: Any, onSkip: () -> Unit): Modifier {
+    val scope = rememberCoroutineScope()
+    val offset = remember(key) { Animatable(0f) }
+    return graphicsLayer { translationX = offset.value; rotationZ = offset.value / 40f; alpha = 1f - (abs(offset.value) / 1200f).coerceAtMost(0.6f) }
+        .pointerInput(key) {
+            detectHorizontalDragGestures(
+                onDragEnd = {
+                    scope.launch {
+                        if (abs(offset.value) > size.width / 3f) {
+                            offset.animateTo(if (offset.value > 0) size.width * 1.5f else -size.width * 1.5f)
+                            onSkip()
+                        } else offset.animateTo(0f)
+                    }
+                },
+                onHorizontalDrag = { change, drag -> change.consume(); scope.launch { offset.snapTo(offset.value + drag) } },
+            )
+        }
+}
+
 @Composable
 private fun SwipeCard(row: LibraryRow, onSkip: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val offset = remember { Animatable(0f) }
     val ext = MaterialTheme.extended
     Column(
-        Modifier.fillMaxWidth().padding(top = 12.dp)
-            .graphicsLayer { translationX = offset.value; rotationZ = offset.value / 40f; alpha = 1f - (abs(offset.value) / 1200f).coerceAtMost(0.6f) }
-            .pointerInput(row.key) {
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        scope.launch {
-                            if (abs(offset.value) > size.width / 3f) {
-                                offset.animateTo(if (offset.value > 0) size.width * 1.5f else -size.width * 1.5f)
-                                onSkip()
-                            } else offset.animateTo(0f)
-                        }
-                    },
-                    onHorizontalDrag = { change, drag -> change.consume(); scope.launch { offset.snapTo(offset.value + drag) } },
-                )
-            },
+        Modifier.fillMaxWidth().padding(top = 12.dp).swipeToSkip(row.key, onSkip),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val shape = RoundedCornerShape(20.dp)

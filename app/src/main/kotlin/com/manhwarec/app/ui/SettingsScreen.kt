@@ -58,13 +58,14 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.manhwarec.library.toSort
 
 /**
  * Settings: the catalogue card, then one list of rows. Each row opens what v1 showed inline:
  * Import, the backup file pickers, the weights, and the hidden and removed series.
  */
 @Composable
-fun SettingsScreen(onImport: () -> Unit, onWeights: () -> Unit, onHidden: () -> Unit, onRemoved: () -> Unit) {
+fun SettingsScreen(onImport: () -> Unit, onSort: () -> Unit, onWeights: () -> Unit, onHidden: () -> Unit, onRemoved: () -> Unit) {
     val context = LocalContext.current
     val graph = context.graph
     val scope = rememberCoroutineScope()
@@ -80,6 +81,7 @@ fun SettingsScreen(onImport: () -> Unit, onWeights: () -> Unit, onHidden: () -> 
     LaunchedEffect(removedVersion) { removedCount = graph.library.removed().size }
     val notInterested by graph.library.notInterested.collectAsStateWithLifecycle()
     val weights by graph.weights.current.collectAsStateWithLifecycle()
+    val rows by graph.library.rows.collectAsStateWithLifecycle()
 
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
@@ -109,6 +111,7 @@ fun SettingsScreen(onImport: () -> Unit, onWeights: () -> Unit, onHidden: () -> 
                 CatalogueCard(info, graph.catalog.exists, lastCheck, workState) { CatalogScheduler.refreshNow(context) }
                 AppCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = 4.dp), spacing = 0.dp) {
                     SettingsRow(R.drawable.ic_upload, "Import from MangaFire", onClick = onImport)
+                    SettingsRow(R.drawable.ic_list, "Sort dropped & on-hold", value = rows?.toSort()?.size?.toString(), onClick = onSort)
                     SettingsRow(R.drawable.ic_download, "Export library backup", onClick = {
                         export.launch("manhwa-library-${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}.json")
                     })
