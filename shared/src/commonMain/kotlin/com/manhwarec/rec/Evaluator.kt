@@ -17,6 +17,12 @@ data class EvalReport(
     /** Where Dropped series land when hidden one at a time (lower is better). */
     val droppedMeanPercentile: Double?,
     val droppedCount: Int,
+    /**
+     * Where Tried series land when hidden one at a time, only when asked for ([evaluate]'s `rankTried`).
+     * Tried is neither a hidden positive nor counted as Dropped; this just shows where they'd come back.
+     */
+    val triedMeanPercentile: Double? = null,
+    val triedCount: Int = 0,
 )
 
 /**
@@ -32,6 +38,8 @@ fun evaluate(
     folds: Int = 10,
     holdout: Double = 0.2,
     seed: Int = 42,
+    /** Also rank each Tried series hidden on its own (one more ranking per series, so off on the phone). */
+    rankTried: Boolean = false,
     /** Called after each ranking, with how many are done out of how many. */
     progress: (Int, Int) -> Unit = { _, _ -> },
 ): EvalReport {
@@ -40,7 +48,8 @@ fun evaluate(
     val rnd = Random(seed)
     var hit20 = 0.0; var hit50 = 0.0; var base20 = 0.0; var base50 = 0.0; var pctSum = 0.0; var pctN = 0
     val dropped = library.filter { it.status == LibraryStatus.DROPPED && it.anilistId in eligibleIds }
-    val total = folds + dropped.size
+    val tried = if (rankTried) library.filter { it.status == LibraryStatus.TRIED && it.anilistId in eligibleIds } else emptyList()
+    val total = folds + dropped.size + tried.size
 
     repeat(folds) { fold ->
         val hidden = positives.shuffled(rnd).take(hideN)
@@ -59,12 +68,14 @@ fun evaluate(
         progress(fold + 1, total)
     }
 
-    val droppedPct = dropped.mapIndexedNotNull { n, d ->
+    /** Where [d] lands when it alone is hidden: 1.0 = top of the pool. */
+    fun percentileHidden(d: LibraryItem): Double? {
         val ranking = recommender.recommend(library - d, emptySet(), limit = Int.MAX_VALUE, explain = false).items.map { it.series.anilistId }
-        progress(folds + n + 1, total)
         val i = ranking.indexOf(d.anilistId)
-        if (i < 0) null else 1.0 - i.toDouble() / (ranking.size - 1).coerceAtLeast(1)
+        return if (i < 0) null else 1.0 - i.toDouble() / (ranking.size - 1).coerceAtLeast(1)
     }
+    val droppedPct = dropped.mapIndexedNotNull { n, d -> percentileHidden(d).also { progress(folds + n + 1, total) } }
+    val triedPct = tried.mapIndexedNotNull { n, d -> percentileHidden(d).also { progress(folds + dropped.size + n + 1, total) } }
 
     return EvalReport(
         folds = folds,
@@ -77,6 +88,8 @@ fun evaluate(
         hiddenMeanPercentile = if (pctN == 0) 0.0 else pctSum / pctN,
         droppedMeanPercentile = droppedPct.takeIf { it.isNotEmpty() }?.average(),
         droppedCount = droppedPct.size,
+        triedMeanPercentile = triedPct.takeIf { it.isNotEmpty() }?.average(),
+        triedCount = triedPct.size,
     )
 }
 

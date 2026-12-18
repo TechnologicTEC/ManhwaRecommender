@@ -137,9 +137,9 @@ class ReviewCmd : MrCommand("review", "Confirm or pick the right series for doub
 
     private fun askStatusIfNeeded(folder: String): LibraryStatus? {
         if (LibraryStatus.fromMangaFire(folder) != null) return null
-        val s = ask("    Status? r = Reading, c = Completed, h = On-hold, d = Dropped, p = Plan to Read: ").lowercase()
+        val s = ask("    Status? r = Reading, c = Completed, h = On-hold, t = Tried, d = Dropped, p = Plan to Read: ").lowercase()
         return when (s) { "r" -> LibraryStatus.READING; "c" -> LibraryStatus.COMPLETED; "h" -> LibraryStatus.ON_HOLD
-            "d" -> LibraryStatus.DROPPED; "p" -> LibraryStatus.PLAN_TO_READ; else -> null }
+            "t" -> LibraryStatus.TRIED; "d" -> LibraryStatus.DROPPED; "p" -> LibraryStatus.PLAN_TO_READ; else -> null }
     }
 }
 
@@ -236,7 +236,7 @@ class EvalCmd : MrCommand("eval", "Holdout test: hide some series you liked and 
         val eligible = catalog.series.values.filter(rec::isEligible).map { it.anilistId }.toSet()
         val popularity = catalog.series.mapValues { it.value.record.popularity ?: 0 }
         echo("Running $folds folds...")
-        val r = evaluate(rec, library, eligible, popularity, cfg, folds)
+        val r = evaluate(rec, library, eligible, popularity, cfg, folds, rankTried = true)
         echo("")
         if (r.eligiblePositives == 0) {
             echo("Nothing to test yet: none of the series you're reading, finished or rated 6+ are in the catalogue. Run mr import, then mr sync.")
@@ -248,6 +248,9 @@ class EvalCmd : MrCommand("eval", "Holdout test: hide some series you liked and 
         echo("Average position of hidden series: top %.1f%% of the pool".format((1 - r.hiddenMeanPercentile) * 100))
         r.droppedMeanPercentile?.let {
             echo("Average position of your Dropped series (${r.droppedCount}): top %.1f%% of the pool (lower in the list is better)".format((1 - it) * 100))
+        }
+        r.triedMeanPercentile?.let {
+            echo("Average position of your Tried series (${r.triedCount}): top %.1f%% of the pool (for information; a Tried series may still click later)".format((1 - it) * 100))
         }
     }
 
@@ -288,7 +291,8 @@ class LibraryCmd : MrCommand("library", "Summary of your library.") {
     override suspend fun AppContext.body() {
         val items = userDb.libraryItems(catalog())
         if (items.isEmpty()) { echo("Library is empty. Run: mr import"); return }
-        echo("${items.size} series: " + items.groupingBy { it.status.label }.eachCount().entries.joinToString { "${it.key} ${it.value}" })
+        val counts = items.groupingBy { it.status }.eachCount()
+        echo("${items.size} series: " + LibraryStatus.entries.filter { it in counts }.joinToString { "${it.label} ${counts.getValue(it)}" })
         echo("Rated: ${items.count { it.rating != null }}; without AniList data: ${items.count { it.record == null }}")
         if (all) items.sortedBy { it.title.lowercase() }.forEach {
             echo("  %-50s %-12s %4d ch%s".format(it.title.take(50), it.status.label, it.chaptersRead, it.rating?.let { r -> "  rated $r" } ?: ""))

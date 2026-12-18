@@ -40,6 +40,21 @@ class EvaluatorTest {
         }
     }
 
+    @Test fun triedIsNeitherAHiddenPositiveNorDropped() {
+        val catalog = (1..30).map { mk(it, "Action", "Murim", popularity = 100 + it) }
+        fun at(i: Int, s: LibraryStatus) = catalog[i].let { LibraryItem("al:${it.anilistId}", it.anilistId, it.record.displayTitle, s, null, 0, it.record) }
+        val library = (0 until 10).map { at(it, LibraryStatus.READING) } + at(10, LibraryStatus.TRIED) + at(11, LibraryStatus.TRIED) + at(12, LibraryStatus.DROPPED)
+        val ids = catalog.map { it.anilistId }.toSet()
+        val pop = catalog.associate { it.anilistId to (it.record.popularity ?: 0) }
+        val plain = evaluate(Recommender(catalog), library, ids, pop, folds = 2)
+        assertEquals(10, plain.eligiblePositives)
+        assertEquals(1, plain.droppedCount)
+        assertNull(plain.triedMeanPercentile)
+        val withTried = evaluate(Recommender(catalog), library, ids, pop, folds = 2, rankTried = true)
+        assertEquals(2, withTried.triedCount)
+        assertNotNull(withTried.triedMeanPercentile)
+    }
+
     @Test fun anEmptyLibraryGivesZerosNotNaN() {
         val catalog = (1..30).map { mk(it, "Action", "Murim", popularity = 100 + it) }
         val r = evaluate(Recommender(catalog), emptyList(), catalog.map { it.anilistId }.toSet(),
