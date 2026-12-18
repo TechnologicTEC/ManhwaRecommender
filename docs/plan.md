@@ -261,7 +261,7 @@ MangaUpdates tiers (built in Phase 2): **daily** = AniList status RELEASING, sta
   - *Calibration*: on the PC library (6 Completed, no ratings), similarity 0.6 was reached by no catalogue series, 0.4 by 0.8% and 0.35 by 7.4%, so "very close" is 0.4. On a copy with 12 Dropped/On-hold series marked Tried, AniList's trending number alone qualified 9 of 12 (it tracks size, not growth), so it doesn't count as rising here; with that rule 5 of 12 came back, each with a concrete reason.
   - *App*: `RetryCard`, the For You section after #20 (`RecList` got a `footer`), the pushed screen, the Library Tried-filter button and a Settings list (`RetryScreen.kt`); `RecEngine.retry` caches per library/catalogue/weights/feedback. Actions have Undo.
   - *CLI*: `mr retry` (says why when the list is empty: no Tried series, none in the catalogue, or waiting out the 3 months).
-  - *Tests*: 43 new unit tests (`TriedMarksTest`, `RetryFeedbackTest`, `RetryFinderTest`, `RetrySessionTest`), 4 new UI tests (`RetryUiTest`): 208 unit and 15 UI tests pass. Checked on the emulator in light and dark, at 411 and 360 dp.
+  - *Tests*: 48 new unit tests (`TriedMarksTest`, `RetryFeedbackTest`, `RetryFinderTest`, `RetrySessionTest`), 4 new UI tests (`RetryUiTest`): 213 unit and 15 UI tests pass. Checked on the emulator in light and dark, at 411 and 360 dp.
   - *Release*: version 2.2 (code 6), same key; installed over 2.1 on the emulator with the library intact. `dist\ManhwaRecommender-2.2.apk`.
   - *Rising* improves as nightly history builds up (7-day changes after ~5 runs, 30-day after ~25).
 
