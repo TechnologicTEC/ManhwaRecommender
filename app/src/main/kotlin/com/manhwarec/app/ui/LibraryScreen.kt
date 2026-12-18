@@ -74,11 +74,13 @@ import com.manhwarec.library.LibraryRow
 import com.manhwarec.library.LibrarySort
 import com.manhwarec.library.RatingFilter
 import com.manhwarec.library.query
+import com.manhwarec.library.SORT_THROUGH_STATUSES
 import com.manhwarec.library.toRate
+import com.manhwarec.library.toSort
 import com.manhwarec.model.LibraryStatus
 
 @Composable
-fun LibraryScreen(onEdit: (String) -> Unit, onAdd: () -> Unit, onRate: () -> Unit, onImport: () -> Unit) {
+fun LibraryScreen(onEdit: (String) -> Unit, onAdd: () -> Unit, onRate: () -> Unit, onSort: () -> Unit, onImport: () -> Unit) {
     val graph = LocalContext.current.graph
     val rows by graph.library.rows.collectAsStateWithLifecycle()
     val grid by graph.prefs.libraryGrid.collectAsStateWithLifecycle()
@@ -143,7 +145,8 @@ fun LibraryScreen(onEdit: (String) -> Unit, onAdd: () -> Unit, onRate: () -> Uni
                         PillChip("All ${all.size}", selected = status == null, onClick = { status = null }, showCheck = false)
                         LibraryStatus.entries.forEach { s ->
                             val n = all.count { it.status == s }
-                            PillChip("${s.label} $n", selected = status == s, onClick = { status = if (status == s) null else s }, showCheck = false)
+                            PillChip("${s.label} $n", selected = status == s, onClick = { status = if (status == s) null else s }, showCheck = false,
+                                leading = { on -> StatusDot(s, onColor = if (on) MaterialTheme.colorScheme.onPrimary else null) })
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -153,6 +156,13 @@ fun LibraryScreen(onEdit: (String) -> Unit, onAdd: () -> Unit, onRate: () -> Uni
                         RoundIconButton(
                             if (grid) R.drawable.ic_list else R.drawable.ic_grid, if (grid) "Show as a list" else "Show as a cover grid",
                             onClick = { graph.prefs.setLibraryGrid(!grid) }, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    val toSort = all.toSort().size
+                    if (status in SORT_THROUGH_STATUSES && toSort > 0) {
+                        TonalButton(
+                            "Sort dropped & on-hold ($toSort)", onSort, icon = R.drawable.ic_list,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp).fillMaxWidth(),
                         )
                     }
                     val shown = all.query(LibraryQuery(status, rating, sort, text))
@@ -225,8 +235,11 @@ private fun LibraryTile(r: LibraryRow, modifier: Modifier = Modifier, onClick: (
         }
         Column {
             Text(r.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(r.caption(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                StatusDot(r.status, size = 7.dp)
+                Text(r.caption(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -237,7 +250,12 @@ private fun LibraryItem(r: LibraryRow, onClick: () -> Unit) {
     val details = listOfNotNull(r.caption(), r.entry.rating?.let { "★ $it" }).joinToString(" · ")
     ListItem(
         headlineContent = { Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = { Text(details, style = MaterialTheme.typography.bodySmall) },
+        supportingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatusDot(r.status)
+                Text(details, style = MaterialTheme.typography.bodySmall)
+            }
+        },
         leadingContent = { Cover(r.record?.coverUrl, r.title) },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
         modifier = Modifier.clickable(onClick = onClick),

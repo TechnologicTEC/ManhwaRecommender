@@ -153,12 +153,14 @@ fun RoundIconButton(
 
 /**
  * A 36 dp pill chip. Selected: terracotta with a tick. [extra] is a smaller second label (a genre's
- * share, "38%"); [trailingIcon] replaces the tick (the length chip's ▾).
+ * share, "38%"); [trailingIcon] replaces the tick (the length chip's ▾); [leading] goes before the
+ * label (a status dot), and gets whether the chip is selected.
  */
 @Composable
 fun PillChip(
     label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier,
     extra: String? = null, showCheck: Boolean = true, @DrawableRes trailingIcon: Int? = null,
+    leading: (@Composable (selected: Boolean) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -171,6 +173,7 @@ fun PillChip(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (extra != null) 6.dp else 4.dp),
         ) {
             if (selected && showCheck && trailingIcon == null) AppIcon(R.drawable.ic_check, null, size = 16.dp)
+            else if (leading != null) Box(Modifier.padding(end = 2.dp)) { leading(selected) }
             Text(label, style = MaterialTheme.typography.labelMedium)
             if (extra != null) Text(
                 extra, style = MaterialTheme.typography.bodySmall,

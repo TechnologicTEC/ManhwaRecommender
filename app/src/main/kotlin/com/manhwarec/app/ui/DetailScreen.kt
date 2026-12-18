@@ -271,11 +271,14 @@ private fun LibraryActions(
                 val e = row.entry
                 Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("In your library", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        listOfNotNull(row.status.label, if (e.chaptersRead > 0) "ch ${e.chaptersRead}" else null, e.rating?.let { "★ $it" })
-                            .joinToString(" · "),
-                        style = MaterialTheme.typography.titleSmall.copy(lineHeight = 22.sp),
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusDot(row.status, size = 10.dp)
+                        Text(
+                            listOfNotNull(row.status.label, if (e.chaptersRead > 0) "ch ${e.chaptersRead}" else null, e.rating?.let { "★ $it" })
+                                .joinToString(" · "),
+                            style = MaterialTheme.typography.titleSmall.copy(lineHeight = 22.sp),
+                        )
+                    }
                 }
                 AppTextButton("Edit", onEdit)
             }

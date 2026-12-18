@@ -1,6 +1,8 @@
 package com.manhwarec.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -71,11 +73,33 @@ fun SeriesRecord.subtitle(): String = listOfNotNull(
     chapters?.let { "$it ch" },
 ).joinToString(" · ")
 
+/**
+ * A small dot in the status's colour, always next to the status's name (never the only sign of it).
+ * Plan to Read is a ring: nothing read yet. [onColor] replaces the colour on a filled terracotta chip.
+ */
+@Composable
+fun StatusDot(status: LibraryStatus, modifier: Modifier = Modifier, size: Dp = 8.dp, onColor: androidx.compose.ui.graphics.Color? = null) {
+    val c = onColor ?: MaterialTheme.extended.status.getValue(status)
+    val m = modifier.size(size)
+    if (status == LibraryStatus.PLAN_TO_READ) Box(m.border(1.5.dp, c, CircleShape)) else Box(m.background(c, CircleShape))
+}
+
+/** "● Tried": the dot and the status's name. */
+@Composable
+fun StatusLabel(status: LibraryStatus, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.labelMedium, dot: Dp = 8.dp) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        StatusDot(status, size = dot)
+        Text(status.label, style = style)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatusChips(selected: LibraryStatus?, onSelect: (LibraryStatus) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        LibraryStatus.entries.forEach { s -> PillChip(s.label, selected = s == selected, onClick = { onSelect(s) }) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LibraryStatus.entries.forEach { s ->
+            PillChip(s.label, selected = s == selected, onClick = { onSelect(s) }, leading = { StatusDot(s) })
+        }
     }
 }
 
@@ -100,7 +124,7 @@ fun StatusDialog(title: String, initial: LibraryStatus = LibraryStatus.READING, 
                 LibraryStatus.entries.forEach { s ->
                     Row(Modifier.fillMaxWidth().clickable { choice = s }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = choice == s, onClick = { choice = s })
-                        Text(s.label)
+                        StatusLabel(s, MaterialTheme.typography.bodyLarge)
                     }
                 }
             }

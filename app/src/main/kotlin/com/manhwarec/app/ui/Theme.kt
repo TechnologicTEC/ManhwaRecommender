@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.manhwarec.app.R
+import com.manhwarec.model.LibraryStatus
 
 /*
  * v2 theme: "Cover Stage" layout with "Paper" colours (docs/design/v2-design.md, Figma page
@@ -83,15 +84,39 @@ data class ExtendedColors(
     val glow: Color,
     /** The snackbar's action ("Undo"): the wash colour, because terracotta fails contrast on the dark snackbar. */
     val snackbarAction: Color,
+    /** The status dot's colour per library status (Plan to Read is drawn as a ring in its colour). */
+    val status: Map<LibraryStatus, Color>,
+)
+
+/*
+ * Status colours, all from the Paper palette's family. Each passes 4.5:1 on paper, surface and
+ * surface-high in its mode, so it could carry text too; next to their labels the dots only need 3:1.
+ * Tried is slate blue: the one cool colour, so it never reads as On-hold's ochre or Dropped's grey.
+ */
+private val LightStatus = mapOf(
+    LibraryStatus.READING to Color(0xFF9C3D24),
+    LibraryStatus.COMPLETED to Color(0xFF4E6B4A),
+    LibraryStatus.ON_HOLD to Color(0xFF7E5D10),
+    LibraryStatus.TRIED to Color(0xFF3F6385),
+    LibraryStatus.DROPPED to Color(0xFF6A6257),
+    LibraryStatus.PLAN_TO_READ to Color(0xFF6A6257),
+)
+private val DarkStatus = mapOf(
+    LibraryStatus.READING to Color(0xFFE59A80),
+    LibraryStatus.COMPLETED to Color(0xFFA8C3A3),
+    LibraryStatus.ON_HOLD to Color(0xFFE9B872),
+    LibraryStatus.TRIED to Color(0xFF9DBAD6),
+    LibraryStatus.DROPPED to Color(0xFFA69D90),
+    LibraryStatus.PLAN_TO_READ to Color(0xFFA69D90),
 )
 
 private val LightExtended = ExtendedColors(
     trendUp = Color(0xFF4E6B4A), coverScrim = Color(0xFF16130F),
-    glow = Color(0x59C26A4E), snackbarAction = Color(0xFFF3DDD2),
+    glow = Color(0x59C26A4E), snackbarAction = Color(0xFFF3DDD2), status = LightStatus,
 )
 private val DarkExtended = ExtendedColors(
     trendUp = Color(0xFFA8C3A3), coverScrim = Color(0xFF0E0C0A),
-    glow = Color(0x66E59A80), snackbarAction = Color(0xFF9C3D24),
+    glow = Color(0x66E59A80), snackbarAction = Color(0xFF9C3D24), status = DarkStatus,
 )
 
 val LocalExtendedColors = staticCompositionLocalOf { LightExtended }
