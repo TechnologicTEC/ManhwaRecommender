@@ -82,7 +82,8 @@ fun RetryCard(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PrimaryButton("Start reading again", onRead, icon = R.drawable.ic_book, modifier = Modifier.weight(1f), height = 40.dp)
+            // No icon: the label has to fit on one line next to Not now and ⋯ on a 411 dp phone.
+            PrimaryButton("Start reading again", onRead, modifier = Modifier.weight(1f), height = 40.dp)
             TonalButton("Not now", onLater)
             Box {
                 RoundIconButton(R.drawable.ic_more_vert, "More for ${s.record.displayTitle}", onClick = { menu = true },
