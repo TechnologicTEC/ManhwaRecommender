@@ -40,12 +40,21 @@ class LibraryRepository(private val db: UserDatabase, scope: CoroutineScope) {
     /** Series you said you're not interested in, newest first. */
     val notInterested: StateFlow<List<Int>> = _notInterested
 
+    private val _retryNever = MutableStateFlow<List<Int>>(emptyList())
+    /** Series you said not to suggest again in Worth another try, newest first. */
+    val retryNever: StateFlow<List<Int>> = _retryNever
+
+    private val _retryFeedback = MutableStateFlow(0)
+    /** Goes up whenever "Not now" or "Don't suggest again" changes, so Worth another try is worked out again. */
+    val retryFeedback: StateFlow<Int> = _retryFeedback
+
     init { scope.launch { refresh() } }
 
     suspend fun refresh() {
         val rows = db.libraryRows()
         val excluded = db.excludedAnilistIds()
         _notInterested.value = feedback.notInterestedIds()
+        _retryNever.value = feedback.retryNeverIds()
         _rows.value = rows
         _excluded.value = excluded
     }
@@ -59,6 +68,22 @@ class LibraryRepository(private val db: UserDatabase, scope: CoroutineScope) {
     /** Adds a recommended series with the status you picked. */
     suspend fun addFromRecommendation(record: SeriesRecord, muSeriesId: Long?, status: LibraryStatus): AddOutcome =
         feedback.addFromRecommendation(record, muSeriesId, status).also { refresh() }
+
+    /** "Not now" on Worth another try. */
+    suspend fun snoozeRetry(anilistId: Int) { feedback.snoozeRetry(anilistId); retryChanged() }
+
+    suspend fun undoSnooze(anilistId: Int) { feedback.undoSnooze(anilistId); retryChanged() }
+
+    /** "Don't suggest again" on Worth another try. */
+    suspend fun neverRetry(anilistId: Int) { feedback.neverRetry(anilistId); retryChanged() }
+
+    /** Lets a series back into Worth another try (Settings, or Undo). */
+    suspend fun allowRetryAgain(anilistId: Int) { feedback.allowRetryAgain(anilistId); retryChanged() }
+
+    private suspend fun retryChanged() {
+        _retryNever.value = feedback.retryNeverIds()
+        _retryFeedback.value++
+    }
 
     suspend fun update(key: String, status: LibraryStatus, chapters: Int, rating: Int?) {
         editor.update(key, status, chapters, rating); refresh()
@@ -96,5 +121,5 @@ class LibraryRepository(private val db: UserDatabase, scope: CoroutineScope) {
 
     suspend fun exportJson(): String = backup.export()
 
-    suspend fun restoreJson(text: String): RestoreReport = backup.restore(backup.parse(text)).also { refresh() }
+    suspend fun restoreJson(text: String): RestoreReport = backup.restore(backup.parse(text)).also { refresh(); _retryFeedback.value++ }
 }

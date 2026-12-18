@@ -185,6 +185,9 @@ fun RecList(
     onImport: () -> Unit = {},
     countLine: (RecResult) -> String = { r -> "Top ${r.items.size} of ${thousands(r.poolSize)}" },
     headerActions: @Composable RowScope.() -> Unit = {},
+    /** After the list, once it's ready (For You's Worth another try section). */
+    footer: LazyGridScope.() -> Unit = {},
+    /** Above the list (filters, the genre picker). Last, so callers can pass it as a trailing block. */
     header: LazyGridScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -309,6 +312,7 @@ fun RecList(
                         }
                     }
                 }
+                footer()
             }
         }
     }

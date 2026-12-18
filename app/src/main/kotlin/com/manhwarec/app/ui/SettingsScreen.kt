@@ -65,7 +65,10 @@ import com.manhwarec.library.toSort
  * Import, the backup file pickers, the weights, and the hidden and removed series.
  */
 @Composable
-fun SettingsScreen(onImport: () -> Unit, onSort: () -> Unit, onWeights: () -> Unit, onHidden: () -> Unit, onRemoved: () -> Unit) {
+fun SettingsScreen(
+    onImport: () -> Unit, onSort: () -> Unit, onWeights: () -> Unit, onHidden: () -> Unit, onRemoved: () -> Unit,
+    onRetryHidden: () -> Unit = {},
+) {
     val context = LocalContext.current
     val graph = context.graph
     val scope = rememberCoroutineScope()
@@ -80,6 +83,7 @@ fun SettingsScreen(onImport: () -> Unit, onSort: () -> Unit, onWeights: () -> Un
     LaunchedEffect(version, workState) { info = graph.catalog.info() }
     LaunchedEffect(removedVersion) { removedCount = graph.library.removed().size }
     val notInterested by graph.library.notInterested.collectAsStateWithLifecycle()
+    val retryNever by graph.library.retryNever.collectAsStateWithLifecycle()
     val weights by graph.weights.current.collectAsStateWithLifecycle()
     val rows by graph.library.rows.collectAsStateWithLifecycle()
 
@@ -123,6 +127,7 @@ fun SettingsScreen(onImport: () -> Unit, onSort: () -> Unit, onWeights: () -> Un
                         value = when (weights.source) { WeightsSource.DEFAULT -> "Built-in"; WeightsSource.TUNED_ON_PHONE -> "Tuned"; WeightsSource.FILE -> "From file" },
                     )
                     SettingsRow(R.drawable.ic_hide, "Not interested", value = "${notInterested.size}", onClick = onHidden)
+                    SettingsRow(R.drawable.ic_hide, "Hidden from Worth another try", value = "${retryNever.size}", onClick = onRetryHidden)
                     SettingsRow(R.drawable.ic_book, "Removed series", value = "$removedCount", onClick = onRemoved)
                 }
                 Text(
@@ -256,7 +261,7 @@ fun RemovedScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun <T> ListPage(
+internal fun <T> ListPage(
     title: String, onBack: () -> Unit, intro: String, empty: String,
     items: List<T>?, key: (T) -> Any, label: (T) -> String, action: String, onAction: (T) -> Unit,
 ) {

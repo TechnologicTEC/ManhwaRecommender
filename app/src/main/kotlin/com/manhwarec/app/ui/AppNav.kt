@@ -55,6 +55,8 @@ import kotlin.reflect.KClass
 @Serializable object WeightsRoute
 @Serializable object HiddenRoute
 @Serializable object RemovedRoute
+@Serializable object RetryRoute
+@Serializable object RetryHiddenRoute
 @Serializable data class EditRoute(val key: String)
 @Serializable data class DetailRoute(val anilistId: Int)
 
@@ -94,7 +96,9 @@ fun AppNav() {
         NavHost(nav, startDestination = ForYouRoute, modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
             val toImport = { nav.navigate(ImportRoute) { launchSingleTop = true } }
             val back: () -> Unit = { nav.popBackStack() }
-            composable<ForYouRoute> { ForYouScreen(onOpen = { nav.navigate(DetailRoute(it)) }, onImport = toImport) }
+            composable<ForYouRoute> {
+                ForYouScreen(onOpen = { nav.navigate(DetailRoute(it)) }, onImport = toImport, onRetry = { nav.navigate(RetryRoute) })
+            }
             composable<ByGenreRoute> { ByGenreScreen(onOpen = { nav.navigate(DetailRoute(it)) }, onImport = toImport) }
             composable<LibraryRoute> {
                 LibraryScreen(
@@ -103,6 +107,7 @@ fun AppNav() {
                     onRate = { nav.navigate(RateRoute) },
                     onSort = { nav.navigate(SortRoute) },
                     onImport = toImport,
+                    onRetry = { nav.navigate(RetryRoute) },
                 )
             }
             composable<SettingsRoute> {
@@ -112,12 +117,15 @@ fun AppNav() {
                     onWeights = { nav.navigate(WeightsRoute) },
                     onHidden = { nav.navigate(HiddenRoute) },
                     onRemoved = { nav.navigate(RemovedRoute) },
+                    onRetryHidden = { nav.navigate(RetryHiddenRoute) },
                 )
             }
             composable<ImportRoute> { ImportScreen(onBack = back) }
             composable<WeightsRoute> { WeightsScreen(onBack = back) }
             composable<HiddenRoute> { HiddenScreen(onBack = back) }
             composable<RemovedRoute> { RemovedScreen(onBack = back) }
+            composable<RetryRoute> { RetryScreen(onBack = back, onOpen = { nav.navigate(DetailRoute(it)) }) }
+            composable<RetryHiddenRoute> { RetryHiddenScreen(onBack = back) }
             composable<AddRoute> { AddScreen(onBack = back) }
             composable<RateRoute> { RateScreen(onBack = back) }
             composable<SortRoute> { SortScreen(onBack = back) }

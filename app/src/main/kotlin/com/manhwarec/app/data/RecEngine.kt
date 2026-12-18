@@ -15,6 +15,7 @@ import com.manhwarec.rec.RecConfig
 import com.manhwarec.rec.RecFilter
 import com.manhwarec.rec.RecResult
 import com.manhwarec.rec.RecSession
+import com.manhwarec.rec.RetryResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +39,15 @@ sealed interface RecUi {
     data object Broken : RecUi
     data class Failed(val message: String) : RecUi
     data class Ready(val result: RecResult, val libraryEmpty: Boolean) : RecUi
+}
+
+/** What the Worth another try list shows. */
+sealed interface RetryUi {
+    data object NoCatalogue : RetryUi
+    data object Broken : RetryUi
+    data class Failed(val message: String) : RetryUi
+    /** [now] is when it was worked out ("tried 4 months ago" is counted from it). */
+    data class Ready(val result: RetryResult, val now: Long) : RetryUi
 }
 
 /** What the first list is waiting for, so the screen can say so. */
@@ -79,6 +89,37 @@ class RecEngine(private val graph: AppGraph) {
     private val reasons = ConcurrentHashMap<Int, List<String>>()
 
     private fun inputs() = Inputs(graph.library.rows.value, graph.library.excluded.value, graph.catalog.version.value, graph.weights.current.value.config)
+
+    private var retryCache: Pair<Pair<Inputs, Int>, RetryUi>? = null
+
+    /** The last Worth another try list, even if it's about to be recomputed. */
+    fun cachedRetry(): RetryUi? = retryCache?.second
+
+    /**
+     * Worth another try: your Tried series with a reason for another go (same as `mr retry`). Worked out
+     * again when the library, the catalogue, the weights or "Not now" / "Don't suggest again" change.
+     */
+    suspend fun retry(limit: Int = 20): RetryUi {
+        val key = inputs() to graph.library.retryFeedback.value
+        retryCache?.let { (k, ui) -> if (k == key) return ui }
+        return scoreLock.withLock {
+            retryCache?.let { (k, ui) -> if (k == key) return@withLock ui }
+            val s = try { session() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                Log.w(AppGraph.TAG, "Catalogue unreadable", e)
+                return@withLock RetryUi.Broken
+            } ?: return@withLock RetryUi.NoCatalogue
+            val ui = try {
+                val now = System.currentTimeMillis()
+                RetryUi.Ready(withContext(Dispatchers.Default) { s.retry(graph.userDb, limit, now) }, now)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                Log.w(AppGraph.TAG, "Worth another try failed", e)
+                return@withLock RetryUi.Failed(e.message ?: e.toString())
+            }
+            ui.result.items.forEach { reasons[it.series.anilistId] = it.reasons }
+            retryCache = key to ui
+            ui
+        }
+    }
 
     /** The last list for this filter, even if it's about to be recomputed, so a screen never starts blank. */
     fun cached(filter: RecFilter): RecUi? = results[filter]?.second

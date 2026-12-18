@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.manhwarec.app.R
+import com.manhwarec.app.data.RetryUi
 import com.manhwarec.app.graph
 import com.manhwarec.library.LibraryQuery
 import com.manhwarec.library.LibraryRow
@@ -80,7 +81,10 @@ import com.manhwarec.library.toSort
 import com.manhwarec.model.LibraryStatus
 
 @Composable
-fun LibraryScreen(onEdit: (String) -> Unit, onAdd: () -> Unit, onRate: () -> Unit, onSort: () -> Unit, onImport: () -> Unit) {
+fun LibraryScreen(
+    onEdit: (String) -> Unit, onAdd: () -> Unit, onRate: () -> Unit, onSort: () -> Unit, onImport: () -> Unit,
+    onRetry: () -> Unit = {},
+) {
     val graph = LocalContext.current.graph
     val rows by graph.library.rows.collectAsStateWithLifecycle()
     val grid by graph.prefs.libraryGrid.collectAsStateWithLifecycle()
@@ -162,6 +166,14 @@ fun LibraryScreen(onEdit: (String) -> Unit, onAdd: () -> Unit, onRate: () -> Uni
                     if (status in SORT_THROUGH_STATUSES && toSort > 0) {
                         TonalButton(
                             "Sort dropped & on-hold ($toSort)", onSort, icon = R.drawable.ic_list,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp).fillMaxWidth(),
+                        )
+                    }
+                    if (status == LibraryStatus.TRIED) {
+                        val (retry, _) = rememberRetry()
+                        val n = (retry as? RetryUi.Ready)?.result?.items?.size
+                        TonalButton(
+                            if (n == null) "Worth another try" else "Worth another try ($n)", onRetry, icon = R.drawable.ic_sparkle,
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp).fillMaxWidth(),
                         )
                     }
