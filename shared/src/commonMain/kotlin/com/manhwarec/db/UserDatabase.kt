@@ -1,5 +1,6 @@
 package com.manhwarec.db
 
+import androidx.room.AutoMigration
 import androidx.room.ConstructedBy
 import androidx.room.Dao
 import androidx.room.Database
@@ -116,6 +117,24 @@ data class FeedbackEntity(
     val createdAt: Long,
 )
 
+/**
+ * When a series became Tried, and its public numbers at that moment (the baseline), so "Worth another try"
+ * can tell what changed since. The baseline is filled from the catalogue the next time the list is worked
+ * out ([baselineAt] stays null until then). Chapters is the catalogue's total, never your own count.
+ */
+@Entity(tableName = "tried_mark")
+data class TriedMarkEntity(
+    @PrimaryKey val seriesKey: String,
+    val triedAt: Long,
+    val baselineAt: Long? = null,
+    val alMean: Int? = null,
+    val alPopularity: Int? = null,
+    val muBayesian: Double? = null,
+    val muVotes: Int? = null,
+    val mdFollows: Int? = null,
+    val chapters: Int? = null,
+)
+
 @Dao
 interface LibraryDao {
     @Query("SELECT * FROM library_entry") suspend fun all(): List<LibraryEntryEntity>
@@ -145,6 +164,9 @@ interface LibraryDao {
     @Query("SELECT * FROM feedback") suspend fun feedback(): List<FeedbackEntity>
     @Insert suspend fun addFeedback(f: FeedbackEntity)
     @Query("DELETE FROM feedback WHERE seriesKey = :key AND kind = :kind") suspend fun deleteFeedback(key: String, kind: String)
+
+    @Query("SELECT * FROM tried_mark") suspend fun triedMarks(): List<TriedMarkEntity>
+    @Upsert suspend fun upsertTriedMark(mark: TriedMarkEntity)
 }
 
 @Dao
@@ -169,9 +191,11 @@ interface ImportDao {
     entities = [
         LibraryEntryEntity::class, LibraryTombstoneEntity::class, SeriesIdsEntity::class, SeriesTitleEntity::class,
         SeriesMetaCacheEntity::class, ImportRunEntity::class, ImportRowEntity::class, ReviewItemEntity::class,
-        FeedbackEntity::class,
+        FeedbackEntity::class, TriedMarkEntity::class,
     ],
-    version = 1,
+    // 2 (version 2.2): adds tried_mark. Adding a table only; nothing existing changes.
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 @ConstructedBy(UserDatabaseConstructor::class)
 abstract class UserDatabase : RoomDatabase() {

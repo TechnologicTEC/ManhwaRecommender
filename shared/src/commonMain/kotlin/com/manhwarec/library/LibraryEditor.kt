@@ -4,6 +4,7 @@ import com.manhwarec.catalog.catalogJson
 import com.manhwarec.currentTimeMillis
 import com.manhwarec.db.LibraryEntryEntity
 import com.manhwarec.db.LibraryTombstoneEntity
+import com.manhwarec.db.TriedMarkEntity
 import com.manhwarec.db.UserDatabase
 import com.manhwarec.model.LibraryStatus
 import com.manhwarec.model.SeriesKey
@@ -96,6 +97,8 @@ class LibraryEditor(private val db: UserDatabase, private val now: () -> Long = 
         if (chaptersRead != e.chaptersRead) n = n.copy(chaptersRead = chaptersRead, chaptersSource = LibraryMerger.SOURCE_USER)
         if (rating != e.rating) n = n.copy(rating = rating, ratingUpdatedAt = t)
         if (n != e) lib.upsert(n.copy(updatedAt = t))
+        // Becoming Tried (again) starts a fresh mark: the clock for "Worth another try" restarts now.
+        if (status == LibraryStatus.TRIED && e.status != LibraryStatus.TRIED.name) lib.upsertTriedMark(TriedMarkEntity(key, triedAt = t))
         return true
     }
 
@@ -143,6 +146,7 @@ class LibraryEditor(private val db: UserDatabase, private val now: () -> Long = 
             chaptersSource = LibraryMerger.SOURCE_USER, addedAt = t, updatedAt = t,
         ))
         ImportService(db).storeSeries(key, record, null, null, null, muSeriesId, null, "manual", 1.0, t)
+        if (status == LibraryStatus.TRIED) lib.upsertTriedMark(TriedMarkEntity(key, triedAt = t))
         return AddOutcome.Added(key)
     }
 

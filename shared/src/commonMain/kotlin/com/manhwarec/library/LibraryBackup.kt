@@ -7,6 +7,7 @@ import com.manhwarec.db.LibraryTombstoneEntity
 import com.manhwarec.db.SeriesIdsEntity
 import com.manhwarec.db.SeriesMetaCacheEntity
 import com.manhwarec.db.SeriesTitleEntity
+import com.manhwarec.db.TriedMarkEntity
 import com.manhwarec.db.UserDatabase
 import com.manhwarec.matching.normalizeTitle
 import com.manhwarec.model.LibraryStatus
@@ -26,6 +27,8 @@ data class LibraryBackup(
     val titles: List<Title> = emptyList(),
     val meta: List<Meta> = emptyList(),
     val feedback: List<Feedback> = emptyList(),
+    /** When series became Tried and their numbers then (2.2). Older versions ignore it; older backups lack it. */
+    val tried: List<Tried> = emptyList(),
 ) {
     @Serializable data class Entry(
         val seriesKey: String, val anilistId: Int? = null, val muSeriesId: Long? = null, val status: String,
@@ -40,6 +43,11 @@ data class LibraryBackup(
     @Serializable data class Title(val seriesKey: String, val title: String, val source: String, val isDisplay: Boolean = false)
     @Serializable data class Meta(val seriesKey: String, val recordJson: String, val fetchedAt: Long)
     @Serializable data class Feedback(val seriesKey: String, val kind: String, val createdAt: Long)
+    @Serializable data class Tried(
+        val seriesKey: String, val triedAt: Long, val baselineAt: Long? = null, val alMean: Int? = null,
+        val alPopularity: Int? = null, val muBayesian: Double? = null, val muVotes: Int? = null,
+        val mdFollows: Int? = null, val chapters: Int? = null,
+    )
 
     companion object {
         const val APP = "ManhwaRecommender"
@@ -76,6 +84,8 @@ class LibraryBackupService(private val db: UserDatabase, private val now: () -> 
             titles = lib.allTitles().map { LibraryBackup.Title(it.seriesKey, it.title, it.source, it.isDisplay) },
             meta = lib.allMeta().map { LibraryBackup.Meta(it.seriesKey, it.recordJson, it.fetchedAt) },
             feedback = lib.feedback().map { LibraryBackup.Feedback(it.seriesKey, it.kind, it.createdAt) },
+            tried = lib.triedMarks().map { LibraryBackup.Tried(it.seriesKey, it.triedAt, it.baselineAt, it.alMean,
+                it.alPopularity, it.muBayesian, it.muVotes, it.mdFollows, it.chapters) },
         )
         return json.encodeToString(LibraryBackup.serializer(), backup)
     }
@@ -149,6 +159,11 @@ class LibraryBackupService(private val db: UserDatabase, private val now: () -> 
         val haveFeedback = lib.feedback().map { it.seriesKey to it.kind }.toSet()
         backup.feedback.map { it.copy(seriesKey = keyHere(it.seriesKey)) }.filter { (it.seriesKey to it.kind) !in haveFeedback }.distinct()
             .forEach { lib.addFeedback(FeedbackEntity(seriesKey = it.seriesKey, kind = it.kind, createdAt = it.createdAt)) }
+        // A mark this device already has wins: it knows best when you tried the series here.
+        val haveMarks = lib.triedMarks().map { it.seriesKey }.toSet()
+        backup.tried.map { it.copy(seriesKey = keyHere(it.seriesKey)) }.filter { it.seriesKey !in haveMarks }.distinctBy { it.seriesKey }
+            .forEach { lib.upsertTriedMark(TriedMarkEntity(it.seriesKey, it.triedAt, it.baselineAt, it.alMean, it.alPopularity,
+                it.muBayesian, it.muVotes, it.mdFollows, it.chapters)) }
 
         return RestoreReport(added, raised, unchanged, skipped, invalid)
     }
