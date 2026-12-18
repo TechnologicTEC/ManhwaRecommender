@@ -27,6 +27,17 @@ data class ComponentWeights(
     }
 }
 
+val DEFAULT_STATUS_WEIGHTS: Map<LibraryStatus, Double> = mapOf(
+    LibraryStatus.COMPLETED to 1.0,
+    LibraryStatus.READING to 0.8,
+    LibraryStatus.ON_HOLD to 0.1,
+    LibraryStatus.PLAN_TO_READ to 0.0,
+    // Sampled without getting hooked: mildly negative, far softer than Dropped, since some favourites
+    // only click on a second try.
+    LibraryStatus.TRIED to -0.3,
+    LibraryStatus.DROPPED to -0.8,
+)
+
 /** Every tunable number of the recommender. Overridable from data/local/rec-config.json. */
 @Serializable
 data class RecConfig(
@@ -34,14 +45,11 @@ data class RecConfig(
     val countries: Set<String> = setOf("KR"),
     val excludedFormats: Set<String> = setOf("NOVEL", "ONE_SHOT"),
     val includeAdult: Boolean = false,
-    /** Taste weight of an unrated series by status. Chapters read play no part. */
-    val statusWeights: Map<LibraryStatus, Double> = mapOf(
-        LibraryStatus.COMPLETED to 1.0,
-        LibraryStatus.READING to 0.8,
-        LibraryStatus.ON_HOLD to 0.1,
-        LibraryStatus.PLAN_TO_READ to 0.0,
-        LibraryStatus.DROPPED to -0.8,
-    ),
+    /**
+     * Taste weight of an unrated series by status. Chapters read play no part. A status missing here
+     * (a config file saved before it existed) uses its default from [DEFAULT_STATUS_WEIGHTS].
+     */
+    val statusWeights: Map<LibraryStatus, Double> = DEFAULT_STATUS_WEIGHTS,
     /** A rating maps to (rating − 5.5) / 4.5 × ratingScale, so 1 → −2 and 10 → +2. */
     val ratingScale: Double = 2.0,
     /** How much the status can still shift a rated series. */

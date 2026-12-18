@@ -20,7 +20,7 @@ data class LibraryItem(
  * full whatever its chapter count; a low or zero chapter count never means anything.
  */
 fun libraryWeight(item: LibraryItem, cfg: RecConfig = RecConfig()): Double {
-    val base = cfg.statusWeights[item.status] ?: 0.0
+    val base = cfg.statusWeights[item.status] ?: DEFAULT_STATUS_WEIGHTS[item.status] ?: 0.0
     if (item.rating != null) {
         val fromRating = (item.rating.coerceIn(1, 10) - 5.5) / 4.5 * cfg.ratingScale
         val nudge = when {
@@ -30,6 +30,7 @@ fun libraryWeight(item: LibraryItem, cfg: RecConfig = RecConfig()): Double {
         }
         return fromRating + nudge
     }
+    // Only Dropped: a Tried series was by definition only sampled, so how far you got says nothing.
     if (item.status == LibraryStatus.DROPPED) {
         val total = item.record?.chapters
         if (item.chaptersRead > 0 && total != null && total > 0) {
@@ -46,6 +47,7 @@ fun LibraryStatus.reasonLabel(rating: Int?): String = when {
     this == LibraryStatus.COMPLETED -> "finished"
     this == LibraryStatus.READING -> "reading"
     this == LibraryStatus.ON_HOLD -> "on hold"
+    this == LibraryStatus.TRIED -> "tried"
     this == LibraryStatus.DROPPED -> "dropped"
     else -> "plan to read"
 }

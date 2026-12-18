@@ -62,6 +62,17 @@ fun List<LibraryRow>.query(q: LibraryQuery): List<LibraryRow> {
 fun List<LibraryRow>.toRate(): List<LibraryRow> =
     filter { it.status == LibraryStatus.COMPLETED && it.entry.rating == null }.sortedByDescending { it.entry.updatedAt }
 
+/** The statuses the "Sort dropped & on-hold" flow walks through. */
+val SORT_THROUGH_STATUSES: Set<LibraryStatus> = setOf(LibraryStatus.DROPPED, LibraryStatus.ON_HOLD)
+
+/**
+ * Dropped and On-hold series, for the "Sort dropped & on-hold" flow, where each can become Tried.
+ * Most recently updated first, then by title. Chapter counts play no part in the order or anything else.
+ */
+fun List<LibraryRow>.toSort(): List<LibraryRow> =
+    filter { it.status in SORT_THROUGH_STATUSES }
+        .sortedWith(compareByDescending<LibraryRow> { it.entry.updatedAt }.thenBy { it.title.lowercase() })
+
 sealed interface AddOutcome {
     data class Added(val key: String) : AddOutcome
     data class AlreadyInLibrary(val key: String) : AddOutcome
@@ -86,6 +97,22 @@ class LibraryEditor(private val db: UserDatabase, private val now: () -> Long = 
         if (rating != e.rating) n = n.copy(rating = rating, ratingUpdatedAt = t)
         if (n != e) lib.upsert(n.copy(updatedAt = t))
         return true
+    }
+
+    /**
+     * Sets just the status, as your own edit (marked "user", so a re-import never changes it back).
+     * Returns the entry as it was before, for Undo; null if it's not in the library.
+     */
+    suspend fun setStatus(key: String, status: LibraryStatus): LibraryEntryEntity? {
+        val e = db.library().get(key) ?: return null
+        update(key, status, e.chaptersRead, e.rating)
+        return e
+    }
+
+    /** Undo: puts an entry back exactly as it was (status, where it came from, and when it last changed). */
+    suspend fun putBack(entry: LibraryEntryEntity) {
+        val lib = db.library()
+        if (lib.get(entry.seriesKey) != null) lib.upsert(entry)
     }
 
     suspend fun setRating(key: String, rating: Int?): Boolean {

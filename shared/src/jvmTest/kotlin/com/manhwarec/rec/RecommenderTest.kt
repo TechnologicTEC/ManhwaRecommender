@@ -103,6 +103,37 @@ class RecommenderTest {
         assertTrue(deep < 0 && deep - unknownDepth <= 0.1 + 1e-9)
     }
 
+    @Test fun triedIsMildlyNegativeAndIgnoresChapters() {
+        assertEquals(-0.3, libraryWeight(item(murimB, LibraryStatus.TRIED)))
+        // No drop-depth softening: that's for Dropped only.
+        assertEquals(-0.3, libraryWeight(item(murimB, LibraryStatus.TRIED, chapters = 150)))
+        val tried = libraryWeight(item(murimA, LibraryStatus.TRIED))
+        assertTrue(libraryWeight(item(murimA, LibraryStatus.DROPPED)) < tried && tried < libraryWeight(item(murimA, LibraryStatus.ON_HOLD)))
+    }
+
+    @Test fun aRatingDominatesTriedToo() {
+        // (9 − 5.5) / 4.5 × 2 − 0.1 nudge for a negative status
+        assertEquals(1.4556, libraryWeight(item(murimA, LibraryStatus.TRIED, rating = 9)), 1e-4)
+        assertTrue(libraryWeight(item(murimA, LibraryStatus.TRIED, rating = 2)) < -0.3)
+    }
+
+    @Test fun triedWeightIsConfigurableAndOldConfigsGetTheDefault() {
+        val cfg = RecConfig(statusWeights = DEFAULT_STATUS_WEIGHTS + (LibraryStatus.TRIED to -0.5))
+        assertEquals(-0.5, libraryWeight(item(murimA, LibraryStatus.TRIED), cfg))
+        // A rec-config.json saved before Tried existed has no TRIED entry: it falls back to −0.3, not 0.
+        val old = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(RecConfig.serializer(),
+            """{"statusWeights":{"COMPLETED":1.0,"READING":0.8,"ON_HOLD":0.1,"PLAN_TO_READ":0.0,"DROPPED":-0.8}}""")
+        assertEquals(-0.3, libraryWeight(item(murimA, LibraryStatus.TRIED), old))
+    }
+
+    @Test fun triedSeriesAreNeverRecommendedAndDontCountForGenres() {
+        val lib = listOf(item(murimA, LibraryStatus.READING), item(office, LibraryStatus.TRIED), item(office2, LibraryStatus.TRIED))
+        val ids = rec.recommend(lib, emptySet()).items.map { it.series.anilistId }.toSet()
+        assertTrue(3 !in ids && 11 !in ids, ids.toString())
+        val romance = rec.genreOrder(lib).first { it.genre == "Romance" }
+        assertEquals(0.0, romance.share)
+    }
+
     @Test fun ratingDominates() {
         assertEquals(2.1, libraryWeight(item(murimA, LibraryStatus.READING, rating = 10)), 1e-9)
         assertTrue(libraryWeight(item(murimA, LibraryStatus.COMPLETED, rating = 2)) < 0)
