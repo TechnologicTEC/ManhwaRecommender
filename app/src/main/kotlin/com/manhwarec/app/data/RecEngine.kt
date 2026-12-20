@@ -15,6 +15,7 @@ import com.manhwarec.rec.RecConfig
 import com.manhwarec.rec.RecFilter
 import com.manhwarec.rec.RecResult
 import com.manhwarec.rec.RecSession
+import com.manhwarec.rec.RetryFinder
 import com.manhwarec.rec.RetryResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -90,7 +91,9 @@ class RecEngine(private val graph: AppGraph) {
 
     private fun inputs() = Inputs(graph.library.rows.value, graph.library.excluded.value, graph.catalog.version.value, graph.weights.current.value.config)
 
-    private var retryCache: Pair<Pair<Inputs, Int>, RetryUi>? = null
+    /** What a Worth another try list was worked out from: the usual inputs, Not now / Don't suggest again, and the day. */
+    private data class RetryKey(val inputs: Inputs, val feedback: Int, val day: Long)
+    private var retryCache: Pair<RetryKey, RetryUi>? = null
 
     /** The last Worth another try list, even if it's about to be recomputed. */
     fun cachedRetry(): RetryUi? = retryCache?.second
@@ -100,8 +103,11 @@ class RecEngine(private val graph: AppGraph) {
      * again when the library, the catalogue, the weights or "Not now" / "Don't suggest again" change.
      */
     suspend fun retry(limit: Int = 20): RetryUi {
-        val key = inputs() to graph.library.retryFeedback.value
+        // The day is part of it: "Tried 4 months ago", Not now running out and the 3-month wait move with time.
+        val key = RetryKey(inputs(), graph.library.retryFeedback.value, System.currentTimeMillis() / RetryFinder.DAY)
         retryCache?.let { (k, ui) -> if (k == key) return ui }
+        // For You's own list first (instant when it's already there), so the top 20 never waits behind this one.
+        recommend(graph.prefs.recFilter.value)
         return scoreLock.withLock {
             retryCache?.let { (k, ui) -> if (k == key) return@withLock ui }
             val s = try { session() } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -115,7 +121,6 @@ class RecEngine(private val graph: AppGraph) {
                 Log.w(AppGraph.TAG, "Worth another try failed", e)
                 return@withLock RetryUi.Failed(e.message ?: e.toString())
             }
-            ui.result.items.forEach { reasons[it.series.anilistId] = it.reasons }
             retryCache = key to ui
             ui
         }

@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.manhwarec.app.R
 import com.manhwarec.app.data.RetryUi
@@ -173,7 +175,10 @@ fun rememberRetry(again: Int = 0): Pair<RetryUi?, Boolean> {
     val feedback by graph.library.retryFeedback.collectAsStateWithLifecycle()
     var ui by remember { mutableStateOf(graph.recs.cachedRetry()) }
     var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(rows, excluded, version, weights, feedback, again) {
+    // Checked again each time the screen comes back to the front: a new day can change the list (cheap otherwise).
+    var resumes by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumes++ }
+    LaunchedEffect(rows, excluded, version, weights, feedback, again, resumes) {
         if (rows == null || excluded == null) return@LaunchedEffect
         busy = true
         try { ui = graph.recs.retry() } finally { busy = false }
@@ -240,6 +245,11 @@ private fun RetryEmpty(result: RetryResult) {
                 result.coolingOff == 1 -> " One of your Tried series has a reason already: it comes back once 3 months have passed since you tried it."
                 result.coolingOff > 1 -> " ${result.coolingOff} of your Tried series have a reason already: they come back once 3 months have passed since you tried them."
                 else -> ""
+            } +
+            when {
+                result.hidden == 1 -> " One is hidden by Not now or Don't suggest again."
+                result.hidden > 1 -> " ${result.hidden} are hidden by Not now or Don't suggest again."
+                else -> ""
             },
     )
 }
@@ -251,11 +261,17 @@ fun RetryHiddenScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val version by graph.catalog.version.collectAsStateWithLifecycle()
     val never by graph.library.retryNever.collectAsStateWithLifecycle()
+    val rows by graph.library.rows.collectAsStateWithLifecycle()
     var titles by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
-    LaunchedEffect(never, version) { titles = graph.recs.titles(never) }
+    LaunchedEffect(never, version, rows) {
+        // Your library's titles first (they're there even when the catalogue isn't), then the catalogue's.
+        val mine = rows.orEmpty().mapNotNull { r -> r.entry.anilistId?.let { it to r.title } }.toMap()
+        titles = graph.recs.titles(never.filter { it !in mine }) + mine
+    }
     ListPage(
         "Hidden from Worth another try", onBack,
-        intro = "Tried series you said not to suggest again. They stay Tried in your library. Show one again and it can come back to Worth another try.",
+        intro = "Series you said not to suggest again in Worth another try. Your library isn't changed. Show one again and it can come back " +
+            "there whenever it's Tried and has a good reason.",
         empty = "Nothing hidden. \"Don't suggest again\" on Worth another try puts a series here.",
         items = never, key = { it }, label = { titles[it] ?: "AniList #$it" },
         action = "Show again", onAction = { id -> scope.launch { graph.library.allowRetryAgain(id) } },
