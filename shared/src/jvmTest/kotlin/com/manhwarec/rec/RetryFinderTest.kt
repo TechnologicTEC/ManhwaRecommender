@@ -213,6 +213,29 @@ class RetryFinderTest {
         assertEquals(1, r.triedInCatalogue)
     }
 
+    @Test fun hiddenCountsSnoozedAndNever() {
+        val a = s(10, listOf("Idol"), mu = 8.4)
+        val b = s(11, listOf("Idol"), mu = 8.4)
+        val r = find(listOf(a to mark(a, 100), b to mark(b, 100)), snoozed = mapOf(10 to now - day), never = setOf(11))
+        assertEquals(emptyList(), r.ids())
+        assertEquals(2, r.hidden)
+    }
+
+    @Test fun smallRiseDoesNotLeadACloseCard() {
+        // Back because it's very close to a favourite; MangaUpdates went 6.0 -> 6.3 (a change, but not a rating reason).
+        val t = s(10, favTags, mu = 6.3)
+        val pick = find(listOf(t to mark(t, daysAgo = 10, mu = 6.0))).items.single()
+        assertTrue(pick.reasons.first().startsWith("Very close to S1"), "${pick.reasons}")
+        assertTrue("Now rated 6.3 on MangaUpdates (was 6.0)" in pick.reasons, "${pick.reasons}")
+    }
+
+    @Test fun aniListRatingShownWhenMangaUpdatesRoseBelowTheBar() {
+        val t = s(10, listOf("Idol"), mean = 84, mu = 6.3)
+        val pick = find(listOf(t to mark(t, daysAgo = 10, mu = 6.0))).items.single()
+        assertEquals("AniList score 84%", pick.reasons.first())
+        assertTrue("Now rated 6.3 on MangaUpdates (was 6.0)" in pick.reasons, "${pick.reasons}")
+    }
+
     @Test fun waitingCountsCoolingOff() {
         val t = s(10, listOf("Idol"), mu = 8.4)
         val r = find(listOf(t to mark(t, daysAgo = 10)))

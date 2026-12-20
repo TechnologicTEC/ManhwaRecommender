@@ -297,13 +297,21 @@ class RetryCmd : MrCommand("retry", "Worth another try: Tried series with a good
         val result = RecSession(catalog, config()).retry(userDb, limit, now)
         val tried = userDb.library().all().count { it.status == LibraryStatus.TRIED.name }
         if (result.items.isEmpty()) {
+            val notes = listOfNotNull(
+                result.coolingOff.takeIf { it > 0 }?.let { n ->
+                    "$n of your Tried series ${if (n == 1) "has" else "have"} a reason, but you tried ${if (n == 1) "it" else "them"} " +
+                        "recently and nothing has changed since: they come back after 3 months, or sooner if something changes."
+                },
+                result.hidden.takeIf { it > 0 }?.let { n ->
+                    "$n ${if (n == 1) "is" else "are"} hidden: Not now (for 60 days) or Don't suggest again " +
+                        "(the app lists those in Settings -> Hidden from Worth another try)."
+                },
+            )
             echo(when {
                 tried == 0 -> "No Tried series in your library. Mark one Tried (mr review, or in the app) and it can come back here."
                 result.triedInCatalogue == 0 -> "None of your $tried Tried series are in the catalogue, so none can be judged."
-                result.coolingOff > 0 -> "Nothing yet. ${result.coolingOff} of your Tried series ${if (result.coolingOff == 1) "has" else "have"} a reason, " +
-                    "but you tried ${if (result.coolingOff == 1) "it" else "them"} recently and nothing has changed since: " +
-                    "they come back after 3 months, or sooner if something changes."
-                else -> "Nothing yet: none of your ${result.triedInCatalogue} Tried series is highly rated, trending, " +
+                notes.isNotEmpty() -> "Nothing to show right now. " + notes.joinToString(" ")
+                else -> "Nothing yet: none of your ${result.triedInCatalogue} Tried series is highly rated, rising, " +
                     "very close to a favourite or has 20+ new chapters."
             })
             return

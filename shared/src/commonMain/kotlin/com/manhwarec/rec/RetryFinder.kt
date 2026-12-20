@@ -29,6 +29,8 @@ data class RetryResult(
     val triedInCatalogue: Int,
     /** Have a reason now, but nothing changed yet and they were tried too recently. */
     val coolingOff: Int,
+    /** Left out because you said "Not now" (in the last 60 days) or "Don't suggest again". */
+    val hidden: Int = 0,
 )
 
 /**
@@ -56,24 +58,24 @@ class RetryFinder(private val rec: Recommender) {
         val triedKeys = tried.associate { it.anilistId!! to it.seriesKey }
         val triedIds = triedKeys.keys
         val inCatalogue = triedIds.count { id -> rec.series(id)?.let(rec::isEligible) == true }
-        if (inCatalogue == 0) return RetryResult(emptyList(), 0, 0)
+        if (inCatalogue == 0) return RetryResult(emptyList(), 0, 0, 0)
 
         val profile = library.filter { it.status != LibraryStatus.TRIED }
         val scored = rec.recommend(profile, excluded - triedIds, limit = Int.MAX_VALUE, explain = false, onlyIds = triedIds).items
         val favourites = profile.filter { it.record != null && isFavourite(it) }
 
         var coolingOff = 0
+        var hidden = 0
         val picks = scored.mapNotNull { r ->
             val id = r.series.anilistId
-            if (id in never) return@mapNotNull null
-            if (snoozedAt[id]?.let { now - it < cfg.snoozeDays * DAY } == true) return@mapNotNull null
+            if (id in never || snoozedAt[id]?.let { now - it < cfg.snoozeDays * DAY } == true) { hidden++; return@mapNotNull null }
             val key = triedKeys.getValue(id)
             val mark = marks[key] ?: TriedMarkEntity(key, triedAt = now)
             val judged = judge(r.series, r.components, mark, favourites) ?: return@mapNotNull null
             if (!judged.changed && now - mark.triedAt < cfg.coolOffDays * DAY) { coolingOff++; return@mapNotNull null }
             RetryPick(r.series, key, r.score, mark.triedAt, judged.signals, judged.changed, judged.reasons)
         }
-        return RetryResult(picks.take(limit), inCatalogue, coolingOff)
+        return RetryResult(picks.take(limit), inCatalogue, coolingOff, hidden)
     }
 
     private class Judged(val signals: Set<RetrySignal>, val changed: Boolean, val reasons: List<String>)
@@ -102,12 +104,16 @@ class RetryFinder(private val rec: Recommender) {
         val alNewly = known && alRated && m.alMean != null && m.alMean < cfg.alMin
         if (muRated || alRated) signals += RetrySignal.RATED
         if (muUp || alUp || ((muNewly || alNewly) && !ratedBefore)) changed = true
+        val muUpLine = if (muUp) "Now rated ${fmt1(st!!.muBayesian!!)} on MangaUpdates (was ${fmt1(m.muBayesian!!)})" else null
+        val alUpLine = if (alUp) "AniList score now $alNow% (was ${m.alMean}%)" else null
+        // A rise leads only when the rating is itself a reason now; a smaller rise (6.0 -> 6.3) goes last.
         when {
-            muUp && st?.muBayesian != null -> changes += "Now rated ${fmt1(st.muBayesian)} on MangaUpdates (was ${fmt1(m.muBayesian!!)})"
-            alUp -> changes += "AniList score now $alNow% (was ${m.alMean}%)"
+            muUp && muRated -> changes += muUpLine!!
+            alUp && alRated -> changes += alUpLine!!
             muRated -> others += "Rated ${fmt1(muNow!!)} on MangaUpdates (${compact(st!!.muVotes!!)} votes)"
             alRated -> others += "AniList score $alNow%"
         }
+        val lesserRise = listOfNotNull(muUpLine, alUpLine).filter { it !in changes }.take(1)
 
         // New chapters, from the catalogue's totals only.
         val chaptersNow = TriedMarks.catalogueChapters(s)
@@ -143,7 +149,7 @@ class RetryFinder(private val rec: Recommender) {
             }
 
         if (signals.isEmpty()) return null
-        return Judged(signals, changed, (changes + others).take(3))
+        return Judged(signals, changed, (changes + others + lesserRise).take(3))
     }
 
     private fun isFavourite(i: LibraryItem): Boolean =
