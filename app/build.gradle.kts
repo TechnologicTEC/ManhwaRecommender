@@ -28,8 +28,8 @@ android {
         applicationId = "com.manhwarec.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "2.2"
+        versionCode = 7
+        versionName = "2.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
