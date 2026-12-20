@@ -114,6 +114,36 @@ class TriedMarksTest {
         assertEquals(7.9, m.muBayesian)
     }
 
+    @Test fun removingASeriesForgetsItsMark() = runTest {
+        // Otherwise: remove, allow back, re-add as Tried through import review -> a year-old date comes back.
+        db.library().upsert(entry("al:1", "TRIED"))
+        db.library().upsertTriedMark(TriedMarkEntity("al:1", triedAt = 5))
+        editor.remove("al:1")
+        assertNull(mark("al:1"))
+    }
+
+    @Test fun syncFillsNumbersMissingOnTheDayItWasMarked() = runTest {
+        db.library().upsert(entry("al:1", "TRIED"))
+        // MangaUpdates had no score that night; the rest was known.
+        TriedMarks(db) { 2_000L }.sync(mapOf(1 to series(1, mu = null, votes = null, pop = 5000)))
+        TriedMarks(db) { 3_000L }.sync(mapOf(1 to series(1, mu = 7.9, votes = 80, pop = 9000)))
+        val m = assertNotNull(mark("al:1"))
+        assertEquals(7.9, m.muBayesian)
+        assertEquals(80, m.muVotes)
+        assertEquals(5000, m.alPopularity) // known numbers are never replaced
+        assertEquals(2_000L, m.baselineAt)
+    }
+
+    @Test fun restoreSkipsMarksOfSeriesNotInTheLibrary() = runTest {
+        db.library().upsert(entry("al:1", "TRIED"))
+        db.library().upsertTriedMark(TriedMarkEntity("al:1", 5))
+        db.library().upsertTriedMark(TriedMarkEntity("al:2", 6)) // left over from a removed series
+        val json = LibraryBackupService(db).export()
+        val svc = LibraryBackupService(other)
+        svc.restore(svc.parse(json))
+        assertEquals(listOf("al:1"), other.library().triedMarks().map { it.seriesKey })
+    }
+
     @Test fun syncWithoutTheSeriesInCatalogueKeepsBaselineEmpty() = runTest {
         db.library().upsert(entry("al:1", "TRIED", updated = 3))
         val marks = TriedMarks(db) { 2_000L }.sync(emptyMap())

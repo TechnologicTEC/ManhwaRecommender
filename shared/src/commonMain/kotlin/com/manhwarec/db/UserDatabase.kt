@@ -167,6 +167,7 @@ interface LibraryDao {
 
     @Query("SELECT * FROM tried_mark") suspend fun triedMarks(): List<TriedMarkEntity>
     @Upsert suspend fun upsertTriedMark(mark: TriedMarkEntity)
+    @Query("DELETE FROM tried_mark WHERE seriesKey = :key") suspend fun deleteTriedMark(key: String)
 }
 
 @Dao

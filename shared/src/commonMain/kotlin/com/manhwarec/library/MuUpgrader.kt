@@ -105,6 +105,11 @@ class MuUpgrader(private val db: UserDatabase, private val now: () -> Long = ::c
                 lib.deleteIds(muKey)
                 lib.deleteMeta(muKey)
                 lib.moveFeedback(muKey, alKey)
+                // When it became Tried moves too (a mark the AniList entry already has wins).
+                lib.triedMarks().firstOrNull { it.seriesKey == muKey }?.let { m ->
+                    if (lib.triedMarks().none { it.seriesKey == alKey }) lib.upsertTriedMark(m.copy(seriesKey = alKey))
+                    lib.deleteTriedMark(muKey)
+                }
                 MuUpgrade(muKey, alKey, record.displayTitle, merged, removedOnly = muEntry == null)
             }
         }

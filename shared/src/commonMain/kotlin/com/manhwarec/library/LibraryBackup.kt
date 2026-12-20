@@ -161,7 +161,9 @@ class LibraryBackupService(private val db: UserDatabase, private val now: () -> 
             .forEach { lib.addFeedback(FeedbackEntity(seriesKey = it.seriesKey, kind = it.kind, createdAt = it.createdAt)) }
         // A mark this device already has wins: it knows best when you tried the series here.
         val haveMarks = lib.triedMarks().map { it.seriesKey }.toSet()
-        backup.tried.map { it.copy(seriesKey = keyHere(it.seriesKey)) }.filter { it.seriesKey !in haveMarks }.distinctBy { it.seriesKey }
+        val libraryNow = lib.all().map { it.seriesKey }.toSet()
+        backup.tried.map { it.copy(seriesKey = keyHere(it.seriesKey)) }
+            .filter { it.seriesKey !in haveMarks && it.seriesKey in libraryNow }.distinctBy { it.seriesKey }
             .forEach { lib.upsertTriedMark(TriedMarkEntity(it.seriesKey, it.triedAt, it.baselineAt, it.alMean, it.alPopularity,
                 it.muBayesian, it.muVotes, it.mdFollows, it.chapters)) }
 

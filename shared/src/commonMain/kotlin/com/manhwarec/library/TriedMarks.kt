@@ -26,9 +26,28 @@ class TriedMarks(private val db: UserDatabase, private val now: () -> Long = ::c
             var m = marks[e.seriesKey] ?: TriedMarkEntity(e.seriesKey, triedAt = e.updatedAt)
             val s = e.anilistId?.let { catalog[it] }
             if (m.baselineAt == null && s != null) m = baselineOf(s, m.triedAt, t).copy(seriesKey = e.seriesKey)
+            else if (s != null) m = fillGaps(m, s)
             if (m != marks[e.seriesKey]) lib.upsertTriedMark(m)
             e.seriesKey to m
         }
+    }
+
+    /**
+     * Numbers that weren't known when the baseline was taken (MangaUpdates is fetched weekly for most series)
+     * are filled in the first time they're seen, so a later change in them can still be noticed. A known
+     * number is never replaced.
+     */
+    private fun fillGaps(m: TriedMarkEntity, s: CatalogSeries): TriedMarkEntity {
+        val st = s.stats
+        val muMissing = m.muBayesian == null && st?.muBayesian != null
+        return m.copy(
+            alMean = m.alMean ?: s.record.meanScore,
+            alPopularity = m.alPopularity ?: s.record.popularity,
+            muBayesian = if (muMissing) st!!.muBayesian else m.muBayesian,
+            muVotes = if (muMissing) st!!.muVotes else m.muVotes,
+            mdFollows = m.mdFollows ?: st?.mdFollows,
+            chapters = m.chapters ?: catalogueChapters(s),
+        )
     }
 
     companion object {

@@ -81,6 +81,17 @@ class MuUpgraderTest {
         assertEquals(emptyList(), upgrader.upgrade(mapOf(555L to listOf(hunter))))
     }
 
+    @Test fun movesTheTriedDateToo() = runTest {
+        keptAsMangaUpdatesOnly()
+        clock = base + 2_500
+        LibraryEditor(db) { clock }.setStatus("mu:555", LibraryStatus.TRIED)
+        clock = base + 3_000
+        upgrader.upgrade(mapOf(555L to listOf(hunter)))
+        val marks = db.library().triedMarks()
+        assertEquals(listOf("al:7"), marks.map { it.seriesKey })
+        assertEquals(base + 2_500, marks.single().triedAt)
+    }
+
     @Test fun aReimportLandsOnTheAniListEntryAndNeverRecreatesTheOldOne() = runTest {
         keptAsMangaUpdatesOnly()
         upgrader.upgrade(mapOf(555L to listOf(hunter)))

@@ -128,6 +128,8 @@ class LibraryEditor(private val db: UserDatabase, private val now: () -> Long = 
         val lib = db.library()
         lib.delete(key)
         lib.addTombstone(LibraryTombstoneEntity(key, now()))
+        // A series you add back later starts afresh, rather than with an old Tried date.
+        lib.deleteTriedMark(key)
     }
 
     /**
