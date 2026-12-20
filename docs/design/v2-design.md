@@ -190,6 +190,8 @@ Brings back series you marked Tried once there's a good reason (see `docs/superp
 
 **Actions**, each with a snackbar and **Undo**: Start reading again → "\"X\" is back in Reading" (status Reading, as your own edit); Not now → "Hidden for 60 days"; Don't suggest again → "Won't suggest \"X\" again". The card leaves the list at once.
 
+**2.2.1**: the empty screen also says how many are hidden by Not now or Don't suggest again; the Settings hidden list's intro reads "Series you said not to suggest again in Worth another try. Your library isn't changed…".
+
 **Other ways in**: a tonal **Worth another try (N)** button (sparkle icon) above the Library grid while the Tried filter is on, like Sort dropped & on-hold; and a Settings row **Hidden from Worth another try (N)** opening the same list page as Not interested, each with **Show again**.
 
 ## What building it in Compose involves

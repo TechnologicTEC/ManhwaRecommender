@@ -5,7 +5,7 @@ A personal Android app that recommends Korean manhwa I haven't read yet, based o
 - [Plan](docs/plan.md)
 - [Architecture](docs/architecture.md)
 
-Status: Phases 1–5 built: command-line recommender, nightly catalogue on GitHub Actions, and the Android app (library, recommendations, tuning), released as a signed APK. Version 2.0 is the v2 redesign ([design note](docs/design/v2-design.md)): warm "paper" colours in light and dark, big covers, and four tabs. Version 2.1 adds the **Tried** status and **Sort dropped & on-hold** (see [Statuses](#statuses)). Version 2.2 adds **Worth another try**, which brings Tried series back when there's a good reason (see [Worth another try](#worth-another-try)). See [Install on your phone](#install-on-your-phone).
+Status: Phases 1–5 built: command-line recommender, nightly catalogue on GitHub Actions, and the Android app (library, recommendations, tuning), released as a signed APK. Version 2.0 is the v2 redesign ([design note](docs/design/v2-design.md)): warm "paper" colours in light and dark, big covers, and four tabs. Version 2.1 adds the **Tried** status and **Sort dropped & on-hold** (see [Statuses](#statuses)). Version 2.2 adds **Worth another try**, which brings Tried series back when there's a good reason (see [Worth another try](#worth-another-try)); 2.2.1 polishes it. See [Install on your phone](#install-on-your-phone).
 
 ## Command line
 
@@ -64,7 +64,7 @@ The app is a signed APK file you install yourself ("sideloading"); it isn't on t
 .\gradlew.bat :app:assembleRelease
 ```
 
-The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). Releases are also copied to `dist\` (`ManhwaRecommender-1.0.apk` … `ManhwaRecommender-2.2.apk`). Both folders are git-ignored.
+The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). Releases are also copied to `dist\` (`ManhwaRecommender-1.0.apk` … `ManhwaRecommender-2.2.1.apk`). Both folders are git-ignored.
 
 **Install it, either way:**
 
@@ -77,7 +77,7 @@ The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). Releas
 
 On first start the app downloads the series catalogue (about 9 MB; it waits for a connection if there's none). Then import your MangaFire export: **Library → Import MangaFire CSV** (shown while the library is empty) or **Settings → Import from MangaFire**.
 
-**Updating:** build again and install the new APK the same way, over the old one. Your library, ratings and settings stay. This only works with the same signing key (below). As a precaution, save a backup first (**Settings → Export library backup**). To update to 2.2, install `dist\ManhwaRecommender-2.2.apk` over 2.1 (or any earlier version). 2.2 adds one table to `user.db` (when each series became Tried); nothing already there changes. Backups made before 2.2 restore as before. A 2.2 backup also restores in 2.1: 2.1 ignores the Tried dates and the Not now / Don't suggest again choices, and keeps everything else. (Version 2.0 doesn't know Tried at all, so restoring a 2.1 or 2.2 backup there skips the Tried series as "unreadable".)
+**Updating:** build again and install the new APK the same way, over the old one. Your library, ratings and settings stay. This only works with the same signing key (below). As a precaution, save a backup first (**Settings → Export library backup**). To update to 2.2.1, install `dist\ManhwaRecommender-2.2.1.apk` over 2.2, 2.1 or any earlier version. 2.2 adds one table to `user.db` (when each series became Tried); nothing already there changes. Backups made before 2.2 restore as before. A 2.2 backup also restores in 2.1: 2.1 ignores the Tried dates and the Not now / Don't suggest again choices, and keeps everything else. (Version 2.0 doesn't know Tried at all, so restoring a 2.1 or 2.2 backup there skips the Tried series as "unreadable".)
 
 **If you installed a test (debug) build before:** a release build can't be installed over it, because they're signed with different keys. In the old app, **Settings → Export library**, then uninstall it, install the release APK and **Settings → Restore a backup**.
 
@@ -142,6 +142,8 @@ Reasons (any one is enough):
 - **New chapters**: the catalogue's chapter total is 20 or more higher than when you tried it. Your own chapter count is never used.
 
 "Something changed" means the rating went up (MangaUpdates +0.2 or AniList +3), it newly cleared the rating bar, AniList popularity or MangaDex follows grew 10% or more, or 20+ new chapters came out. For this the app keeps when each series became Tried and its numbers at that moment (from the catalogue). A series you'd already marked Tried before 2.2 counts from the last time you changed its entry, and its numbers are taken on the first day of 2.2.
+
+Numbers that weren't known on the day a series was marked Tried (MangaUpdates is fetched weekly for most series) are filled in when they first appear; a number that was missing never counts as "it got better". Removing a series forgets its Tried date; a MangaUpdates-only series that moves to AniList keeps it. The list is worked out again each day and whenever you come back to the app.
 
 On each: **Start reading again** (sets Reading, as your own edit), **Not now** (hides it for 60 days), **⋯ → Don't suggest again** (hides it for good; it stays Tried, and **Settings → Hidden from Worth another try** has **Show again**). All three have Undo. Tapping it opens Series Detail. The thresholds are in `RecConfig.retry`.
 

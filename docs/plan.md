@@ -265,6 +265,13 @@ MangaUpdates tiers (built in Phase 2): **daily** = AniList status RELEASING, sta
   - *Release*: version 2.2 (code 6), same key; installed over 2.1 on the emulator with the library intact. `dist\ManhwaRecommender-2.2.apk`.
   - *Rising* improves as nightly history builds up (7-day changes after ~5 runs, 30-day after ~25).
 
+**2.2.1 — Worth another try polish** (built, version 2.2.1, code 7): the final review's smaller findings.
+  - *Review fix already in 2.2*: a score missing from the baseline never counts as "newly over the bar" (per source, only when that source's earlier number is known).
+  - *Tried dates*: `LibraryEditor.remove` deletes the mark (re-adding later starts afresh); `MuUpgrader` moves it from `mu:` to `al:` (the AniList entry's own mark wins); `TriedMarks.sync` fills baseline numbers that were missing that day the first time they appear (never replaces a known one); restore skips marks of series not in the library.
+  - *Freshness*: `RecEngine.retry`'s cache key includes the day, and the list is rechecked whenever a screen showing it resumes, so "Tried N ago", Not now running out and the 3-month wait move with time. It also works out For You's own list first, so the top 20 never waits behind it. Retry reasons no longer go into the "why recommended" map.
+  - *Wording*: a rating rise leads a card only when that rating is itself a reason (a 6.0 → 6.3 rise goes last); `RetryResult.hidden` counts snoozed and never series, and `mr retry` and the empty screen say so; the Settings hidden list says your library isn't changed, and uses your library's titles first.
+  - *Tests*: 220 unit (7 new) and 15 UI tests pass. Installed over 2.2 on the emulator with the library intact; empty state and Settings text checked. `dist\ManhwaRecommender-2.2.1.apk`.
+
 ## Verification
 - Unit tests (`./gradlew :shared:jvmTest`) for import, ID resolution, matcher, merge rules, scoring.
 - Phase 1: run `cli import` on your export → every row accounted for (accepted + review = total rows); spot-check the rows without an AniList link; `cli recommend` shows no library titles; `cli eval` prints hit-rate vs baseline.
