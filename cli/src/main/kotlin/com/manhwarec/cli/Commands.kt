@@ -303,8 +303,8 @@ class RetryCmd : MrCommand("retry", "Worth another try: Tried series with a good
                         "recently and nothing has changed since: they come back after 3 months, or sooner if something changes."
                 },
                 result.hidden.takeIf { it > 0 }?.let { n ->
-                    "$n ${if (n == 1) "is" else "are"} hidden: Not now (for 60 days) or Don't suggest again " +
-                        "(the app lists those in Settings -> Hidden from Worth another try)."
+                    "$n ${if (n == 1) "is" else "are"} hidden by Not now (for 60 days) or Don't suggest again " +
+                        "(the app's Settings -> Hidden from Worth another try lists the second kind)."
                 },
             )
             echo(when {
