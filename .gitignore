@@ -28,6 +28,8 @@ captures/
 .idea/
 *.iml
 .vscode/
+# Copies of the sources made by the VS Code Java extension
+bin/
 .DS_Store
 Thumbs.db
 
