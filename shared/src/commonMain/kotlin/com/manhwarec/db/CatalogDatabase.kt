@@ -124,6 +124,8 @@ data class StatsTrendEntity(
 data class CatalogMetaEntity(@PrimaryKey val key: String, val value: String)
 
 /** Just enough of a catalogue series for search lists, without decoding its full record. */
+data class CatalogSeriesCountry(val anilistId: Int, val country: String)
+
 data class CatalogSeriesHead(val anilistId: Int, val displayTitle: String, val popularity: Int?)
 
 @Dao
@@ -138,6 +140,9 @@ abstract class CatalogDao {
     @Query("SELECT * FROM stats_trend WHERE anilistId = :anilistId") abstract suspend fun trends(anilistId: Int): List<StatsTrendEntity>
     @Query("SELECT COUNT(*) FROM stats_trend") abstract suspend fun trendCount(): Int
     @Query("SELECT COUNT(*) FROM series") abstract suspend fun seriesCount(): Int
+    @Query("SELECT COUNT(*) FROM series WHERE country = :country") abstract suspend fun countOfCountry(country: String): Int
+    @Query("SELECT anilistId FROM series WHERE country = :country") abstract suspend fun idsOfCountry(country: String): List<Int>
+    @Query("SELECT anilistId, country FROM series WHERE country IS NOT NULL") abstract suspend fun countries(): List<CatalogSeriesCountry>
     @Query("SELECT anilistId, displayTitle, popularity FROM series") abstract suspend fun heads(): List<CatalogSeriesHead>
     @Query("SELECT * FROM series WHERE anilistId IN (:ids)") abstract suspend fun seriesByIds(ids: List<Int>): List<CatalogSeriesEntity>
     @Query("SELECT * FROM series_xref WHERE anilistId IN (:ids)") abstract suspend fun xrefsByIds(ids: List<Int>): List<SeriesXrefEntity>

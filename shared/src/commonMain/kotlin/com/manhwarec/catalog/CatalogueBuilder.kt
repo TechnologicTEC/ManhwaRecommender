@@ -98,11 +98,12 @@ class CatalogueBuilder(
         anilist.newest(KR, opts.newestEntries) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
         val wantManga = opts.mangaPopular > 0 || opts.mangaNewest > 0
         if (wantManga) {
-            // After manhwa, and never replacing a record already taken.
+            // After manhwa, and never replacing a record already taken. Comics only: AniList's Japanese "manga"
+            // are full of light novels and one-shots, which are never recommended.
             log("AniList: most popular manga...")
-            anilist.byPopularity(JP, opts.mangaPopular) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
+            anilist.byPopularity(JP, opts.mangaPopular, comicsOnly = true) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
             log("AniList: newest manga...")
-            anilist.newest(JP, opts.mangaNewest) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
+            anilist.newest(JP, opts.mangaNewest, comicsOnly = true) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
         }
         val missingLibrary = opts.libraryAnilistIds - records.keys
         if (missingLibrary.isNotEmpty()) {

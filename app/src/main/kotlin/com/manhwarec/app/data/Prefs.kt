@@ -1,6 +1,7 @@
 package com.manhwarec.app.data
 
 import android.content.Context
+import com.manhwarec.model.SeriesKind
 import com.manhwarec.rec.RecFilter
 import com.manhwarec.rec.SeriesStatusFilter
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -8,8 +9,16 @@ import kotlinx.coroutines.flow.StateFlow
 
 data class LastCheck(val at: Long, val message: String, val ok: Boolean)
 
-/** The By Genre choice: which main genres, and whether a series needs all of them or any. */
-data class GenrePick(val genres: Set<String> = emptySet(), val matchAll: Boolean = true)
+/**
+ * The By Genre choice: which main genres, whether a series needs all of them or any, and the years it
+ * may have first come out in (either end open).
+ */
+data class GenrePick(
+    val genres: Set<String> = emptySet(), val matchAll: Boolean = true,
+    val fromYear: Int? = null, val toYear: Int? = null,
+) {
+    val hasYears: Boolean get() = fromYear != null || toYear != null
+}
 
 /** Small settings and status values. */
 class Prefs(context: Context) {
@@ -21,8 +30,17 @@ class Prefs(context: Context) {
     /** Ongoing/completed and minimum chapters, shared by For You and By Genre. Never holds genres. */
     val recFilter: StateFlow<RecFilter> = _recFilter
 
-    private val _genrePick = MutableStateFlow(readGenrePick())
-    val genrePick: StateFlow<GenrePick> = _genrePick
+    private val _genrePicks = MutableStateFlow(SeriesKind.entries.associateWith(::readGenrePick))
+    /** The By Genre choice, kept separately for manhwa and manga. */
+    val genrePicks: StateFlow<Map<SeriesKind, GenrePick>> = _genrePicks
+
+    private val _kind = MutableStateFlow(SeriesKind.MANHWA)
+    /**
+     * Manhwa or manga, shared by For You and By Genre. Not saved on purpose: the app always opens on manhwa.
+     */
+    val kind: StateFlow<SeriesKind> = _kind
+
+    fun setKind(kind: SeriesKind) { _kind.value = kind }
 
     private val _libraryGrid = MutableStateFlow(sp.getBoolean("library_grid", true))
     /** My Library as a 3-column cover grid (true) or v1's list of rows. */
@@ -43,10 +61,15 @@ class Prefs(context: Context) {
         _recFilter.value = RecFilter(status = status, minChapters = minChapters)
     }
 
-    fun setGenrePick(pick: GenrePick) {
-        sp.edit().putStringSet("genre_pick", pick.genres).putBoolean("genre_match_all", pick.matchAll).apply()
-        _genrePick.value = pick
+    fun setGenrePick(kind: SeriesKind, pick: GenrePick) {
+        val k = suffix(kind)
+        sp.edit().putStringSet("genre_pick$k", pick.genres).putBoolean("genre_match_all$k", pick.matchAll)
+            .putInt("genre_from_year$k", pick.fromYear ?: 0).putInt("genre_to_year$k", pick.toYear ?: 0).apply()
+        _genrePicks.value = _genrePicks.value + (kind to pick)
     }
+
+    /** Manhwa keeps the keys it always had. */
+    private fun suffix(kind: SeriesKind) = if (kind == SeriesKind.MANHWA) "" else "_${kind.name.lowercase()}"
 
     private fun readLastCheck(): LastCheck? {
         val at = sp.getLong("check_at", 0)
@@ -59,5 +82,11 @@ class Prefs(context: Context) {
         minChapters = sp.getInt("rec_min_chapters", 0).takeIf { it > 0 },
     )
 
-    private fun readGenrePick() = GenrePick(sp.getStringSet("genre_pick", emptySet()).orEmpty().toSet(), sp.getBoolean("genre_match_all", true))
+    private fun readGenrePick(kind: SeriesKind): GenrePick {
+        val k = suffix(kind)
+        return GenrePick(
+            sp.getStringSet("genre_pick$k", emptySet()).orEmpty().toSet(), sp.getBoolean("genre_match_all$k", true),
+            sp.getInt("genre_from_year$k", 0).takeIf { it > 0 }, sp.getInt("genre_to_year$k", 0).takeIf { it > 0 },
+        )
+    }
 }

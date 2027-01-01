@@ -66,16 +66,20 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.manhwarec.app.R
 import com.manhwarec.app.data.CatalogInfo
+import com.manhwarec.app.data.CatalogScheduler
+import com.manhwarec.app.data.GenrePick
 import com.manhwarec.app.data.RecStage
 import com.manhwarec.app.data.RecUi
 import com.manhwarec.app.graph
 import com.manhwarec.catalog.CatalogSeries
 import com.manhwarec.library.AddOutcome
 import com.manhwarec.model.LibraryStatus
+import com.manhwarec.model.SeriesKind
 import com.manhwarec.rec.RecFilter
 import com.manhwarec.rec.RecResult
 import com.manhwarec.rec.Recommendation
 import com.manhwarec.rec.SeriesStatusFilter
+import com.manhwarec.rec.yearsText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -99,6 +103,21 @@ private fun CatalogSeries.heroLine(): String =
 fun thousands(n: Int): String = String.format(Locale.getDefault(), "%,d", n)
 
 private val minChapterChoices = listOf(null, 30, 50, 100, 200)
+
+/** " (3 left out: chapter count unknown; 12 left out: year unknown)", or nothing. */
+fun RecResult.leftOutNote(): String = listOfNotNull(
+    skippedUnknownChapters.takeIf { it > 0 }?.let { "$it left out: chapter count unknown" },
+    skippedUnknownYear.takeIf { it > 0 }?.let { "$it left out: year unknown" },
+).joinToString("; ").let { if (it.isEmpty()) "" else " ($it)" }
+
+/** Manhwa | Manga, manhwa first. Shared by For You and By Genre; the app always opens on manhwa. */
+@Composable
+fun KindSwitch(kind: SeriesKind, onSelect: (SeriesKind) -> Unit, modifier: Modifier = Modifier) {
+    SegmentedPills(
+        SeriesKind.entries.map { it.label }, selected = kind.ordinal, onSelect = { onSelect(SeriesKind.entries[it]) },
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+}
 
 /** Ongoing / completed and minimum chapters, shared by For You and By Genre. */
 @Composable
@@ -179,6 +198,8 @@ fun RecList(
     onOpen: (Int) -> Unit,
     title: String,
     layout: RecLayout,
+    /** Manhwa or manga: the two are separate lists, never mixed. */
+    kind: SeriesKind = SeriesKind.MANHWA,
     subtitle: String? = null,
     idleText: String = "",
     /** Opens Import (the next step when the library is empty). */
@@ -198,7 +219,7 @@ fun RecList(
     val version by graph.catalog.version.collectAsStateWithLifecycle()
     val stage by graph.recs.stage.collectAsStateWithLifecycle()
     val weights by graph.weights.current.collectAsStateWithLifecycle()
-    var ui by remember(filter) { mutableStateOf(filter?.let { graph.recs.cached(it) }) }
+    var ui by remember(filter, kind) { mutableStateOf(filter?.let { graph.recs.cached(it, kind) }) }
     var busy by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     // Hidden at once on tap, before the new list is ready.
@@ -208,11 +229,11 @@ fun RecList(
     var info by remember { mutableStateOf<CatalogInfo?>(null) }
     LaunchedEffect(version) { info = graph.catalog.info() }
 
-    LaunchedEffect(filter, rows, excluded, version, weights, retry) {
+    LaunchedEffect(filter, kind, rows, excluded, version, weights, retry) {
         if (filter == null || rows == null || excluded == null) return@LaunchedEffect
         busy = true
         try {
-            ui = graph.recs.recommend(filter)
+            ui = graph.recs.recommend(filter, kind)
             hidden = emptySet()
         } finally { busy = false }
     }
@@ -243,8 +264,7 @@ fun RecList(
     ) {
         full("title") {
             val headerSubtitle = subtitle ?: ready?.result?.let { r ->
-                "Top ${r.items.size} of ${thousands(r.poolSize)} Korean series you haven't read" +
-                    if (r.skippedUnknownChapters > 0) " (${r.skippedUnknownChapters} left out: chapter count unknown)" else ""
+                "Top ${r.items.size} of ${thousands(r.poolSize)} ${kind.plural} you haven't read" + r.leftOutNote()
             }
             ScreenHeader(title, subtitle = headerSubtitle, actions = headerActions)
         }
@@ -256,6 +276,8 @@ fun RecList(
             }
         }
         when {
+            // A catalogue from before manga was added: say so, rather than "nothing matches" or "pick a genre".
+            kind == SeriesKind.MANGA && info?.mangaCount == 0 -> full("nomanga") { NoMangaYet() }
             filter == null -> full("idle") { Message(idleText) }
             current == null -> full("loading") { LoadingSteps(stage) }
             current is RecUi.NoCatalogue -> full("nocat") { CatalogueMissing() }
@@ -268,7 +290,7 @@ fun RecList(
             }
             current is RecUi.Ready -> {
                 if (current.libraryEmpty && shown.isNotEmpty()) full("nolib") { NoLibraryCard(onImport) }
-                if (shown.isEmpty()) full("empty") { NoMatches(filter) }
+                if (shown.isEmpty()) full("empty") { NoMatches(filter, kind) }
                 else when (layout) {
                     RecLayout.HERO_GRID -> {
                         val hero = shown.first()
@@ -297,8 +319,7 @@ fun RecList(
                     RecLayout.ROWS -> {
                         full("count") {
                             Text(
-                                countLine(current.result) +
-                                    if (current.result.skippedUnknownChapters > 0) " (${current.result.skippedUnknownChapters} left out: chapter count unknown)" else "",
+                                countLine(current.result) + current.result.leftOutNote(),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                             )
@@ -381,12 +402,32 @@ private fun LoadingSteps(stage: RecStage?) {
     }
 }
 
+/** The catalogue on the phone was built before manga was added. */
+@Composable
+private fun NoMangaYet() {
+    val context = LocalContext.current
+    StatusPanel(
+        "No manga in the catalogue yet",
+        "Manga arrives with the next catalogue update. Manhwa recommendations are unaffected.",
+        action = "Refresh data now", onAction = { CatalogScheduler.refreshNow(context) },
+    )
+}
+
 /** No series left for this filter: offer the one change most likely to bring some back. */
 @Composable
-private fun NoMatches(filter: RecFilter) {
+private fun NoMatches(filter: RecFilter, kind: SeriesKind) {
     val graph = LocalContext.current.graph
-    val pick by graph.prefs.genrePick.collectAsStateWithLifecycle()
+    val picks by graph.prefs.genrePicks.collectAsStateWithLifecycle()
+    val pick = picks[kind] ?: GenrePick()
+    val years = yearsText(filter.fromYear, filter.toYear)
     when {
+        // The years are the narrowest choice, so they're the first thing to offer to drop.
+        years != null -> StatusPanel(
+            "Nothing from these years",
+            "No series you haven't read first came out ${if (filter.fromYear != null && filter.toYear != null) "in $years" else years}" +
+                (if (filter.genres.isNotEmpty() || filter.status != null || filter.minChapters != null) " and fits the other choices." else "."),
+            action = "Any year", onAction = { graph.prefs.setGenrePick(kind, pick.copy(fromYear = null, toYear = null)) },
+        )
         filter.status != null || filter.minChapters != null -> StatusPanel(
             "Nothing matches these filters",
             "No series you haven't read is " + listOfNotNull(
@@ -398,7 +439,7 @@ private fun NoMatches(filter: RecFilter) {
         filter.genres.size > 1 && filter.matchAll -> StatusPanel(
             "No series has all of these genres",
             "Among series you haven't read, none is ${filter.genres.joinToString(" + ")}.",
-            action = "Show series with any of them", onAction = { graph.prefs.setGenrePick(pick.copy(matchAll = false)) },
+            action = "Show series with any of them", onAction = { graph.prefs.setGenrePick(kind, pick.copy(matchAll = false)) },
         )
         else -> StatusPanel(
             "Nothing left to recommend here",

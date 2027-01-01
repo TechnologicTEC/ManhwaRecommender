@@ -27,10 +27,10 @@ class FakeAniList(private val popular: List<SeriesRecord>, private val newest: L
     override suspend fun byIds(ids: Collection<Int>) = (popular + newest + byId).filter { it.anilistId in ids }.distinctBy { it.anilistId }
     override suspend fun byMalIds(malIds: Collection<Int>) = (popular + newest + byId).filter { it.idMal in malIds }
     override suspend fun search(query: String, limit: Int) = (popular + newest + byId).filter { it.displayTitle.contains(query, true) }
-    override suspend fun byPopularity(country: String, maxEntries: Int, progress: (Int) -> Unit) =
-        if (maxEntries <= 0) emptyList() else popular.filter { it.country == country }
-    override suspend fun newest(country: String, maxEntries: Int, progress: (Int) -> Unit) =
-        if (maxEntries <= 0) emptyList() else newest.filter { it.country == country }
+    override suspend fun byPopularity(country: String, maxEntries: Int, comicsOnly: Boolean, progress: (Int) -> Unit) =
+        if (maxEntries <= 0) emptyList() else popular.filter { it.country == country && (!comicsOnly || it.format == "MANGA") }
+    override suspend fun newest(country: String, maxEntries: Int, comicsOnly: Boolean, progress: (Int) -> Unit) =
+        if (maxEntries <= 0) emptyList() else newest.filter { it.country == country && (!comicsOnly || it.format == "MANGA") }
 }
 
 class CatalogueBuilderTest {
@@ -119,6 +119,14 @@ class CatalogueBuilderTest {
         assertEquals(500, loaded.series.getValue(20).stats?.mdFollows)
         assertEquals(setOf(1), loaded.md.alByMu.getValue(111L))
         assertEquals(2, db.catalog().mdLinks().size)
+    }
+
+    @Test fun japaneseNovelsAreLeftOutButKoreanOnesStayAsBefore() = runTest {
+        val krNovel = rec(3, "Manhwa Novel").copy(format = "NOVEL")
+        val jpNovel = rec(22, "Light Novel", country = "JP").copy(format = "NOVEL")
+        val anilist = FakeAniList(listOf(rec(1, "Manhwa A"), krNovel, rec(20, "Manga A", country = "JP"), jpNovel), emptyList())
+        CatalogueBuilder(anilist, null, emptyList(), db).build()
+        assertEquals(setOf(1, 3, 20), db.load().series.keys)
     }
 
     @Test fun noMangaWhenBothMangaCountsAreZero() = runTest {

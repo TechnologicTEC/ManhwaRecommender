@@ -6,6 +6,7 @@ import com.manhwarec.catalog.CatalogSyncer
 import com.manhwarec.catalog.SyncResult
 import com.manhwarec.db.CatalogDatabase
 import com.manhwarec.db.DatabaseFactory
+import com.manhwarec.model.SeriesKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -17,6 +18,9 @@ data class CatalogInfo(
     val snapshotDate: String?,
     val historyDays: Int?,
     val seriesCount: Int,
+    /** How many of them are manhwa and manga (an older catalogue holds no manga). */
+    val manhwaCount: Int = seriesCount,
+    val mangaCount: Int = 0,
     /** Sources that failed in the nightly update that built it (their numbers were carried forward). */
     val failedSources: List<String> = emptyList(),
 )
@@ -51,6 +55,7 @@ class CatalogStore(private val context: Context, private val io: () -> CatalogSy
             val meta = d.catalog().meta().associate { it.key to it.value }
             val health = meta["source_health"]?.let { runCatching { Json.decodeFromString<Map<String, Boolean>>(it) }.getOrNull() }.orEmpty()
             CatalogInfo(meta["built_at"]?.toLongOrNull(), meta["snapshot_date"], meta["history_days"]?.toIntOrNull(), d.catalog().seriesCount(),
+                d.catalog().countOfCountry(SeriesKind.MANHWA.country), d.catalog().countOfCountry(SeriesKind.MANGA.country),
                 health.filterValues { !it }.keys.sorted())
         }
     }.getOrNull()

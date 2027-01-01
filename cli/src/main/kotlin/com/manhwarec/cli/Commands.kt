@@ -73,7 +73,8 @@ class ImportCmd : MrCommand("import", "Import a MangaFire CSV export (default: t
             .mapValues { (k, s) -> listOf(s.record.displayTitle) + catalog.titles[s.anilistId].orEmpty() + libTitles[k].orEmpty() }
         val index = TitleIndex(libTitles + catalogTitles)
         val resolver = IdResolver(anilist, { mangaUpdates.series(it) }, mdIndex(catalog), index, userDb.manualChoices(),
-            log = { echo(it) }, muSearch = { mangaUpdates.search(it) })
+            log = { echo(it) }, muSearch = { mangaUpdates.search(it) },
+            countries = catalog.series.mapNotNull { (id, s) -> s.record.country?.let { id to it } }.toMap())
         val report = ImportService(userDb) { echo(it) }.import(rows, f.name, sha256(text), resolver)
         upgradeMangaUpdatesOnly()
 

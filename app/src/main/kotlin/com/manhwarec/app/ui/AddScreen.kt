@@ -104,7 +104,7 @@ fun AddScreen(onBack: () -> Unit) {
         Column(Modifier.padding(padding).fillMaxSize()) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it; online = null }, singleLine = true,
-                placeholder = { Text("Any title: English, romanised or Korean") },
+                placeholder = { Text("Any title: English, romanised, Korean or Japanese") },
                 leadingIcon = { AppIcon(R.drawable.ic_search, null) },
                 trailingIcon = { if (query.isNotEmpty()) AppTextButton("Clear", onClick = { query = ""; online = null }) },
                 shape = RoundedCornerShape(24.dp),

@@ -4,6 +4,7 @@ import com.manhwarec.app.AppGraph
 import com.manhwarec.catalog.catalogJson
 import com.manhwarec.matching.TitleIndex
 import com.manhwarec.model.SeriesKey
+import com.manhwarec.model.SeriesKind
 import com.manhwarec.model.SeriesRecord
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +56,9 @@ class SeriesSearch(private val graph: AppGraph) {
         val built = graph.catalog.read { db ->
             val dao = db.catalog()
             val titles = dao.titles().groupBy({ it.anilistId }, { it.title })
-            TitleIndex(dao.heads().associate { h -> SeriesKey.anilist(h.anilistId) to listOf(h.displayTitle) + titles[h.anilistId].orEmpty() })
+            // Manhwa first when two series match a search equally well.
+            val manhwa = dao.idsOfCountry(SeriesKind.MANHWA.country).map(SeriesKey::anilist).toSet()
+            TitleIndex(dao.heads().associate { h -> SeriesKey.anilist(h.anilistId) to listOf(h.displayTitle) + titles[h.anilistId].orEmpty() }, manhwa)
         }
         built?.warmUp()
         index = built; indexVersion = v

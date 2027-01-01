@@ -63,7 +63,7 @@ class ImportManager(private val graph: AppGraph) {
             val dao = c.catalog()
             val titles = dao.titles().groupBy({ it.anilistId }, { it.title })
             val index = dao.heads().associate { h -> SeriesKey.anilist(h.anilistId) to listOf(h.displayTitle) + titles[h.anilistId].orEmpty() }
-            index to dao.mdLinks()
+            Triple(index, dao.mdLinks(), dao.countries().associate { it.anilistId to it.country })
         }
         val catalogueTitles = fromCatalogue?.first.orEmpty().mapValues { (k, v) -> v + libTitles[k].orEmpty() }
         val links = fromCatalogue?.second?.takeIf { it.isNotEmpty() } ?: run {
@@ -74,6 +74,7 @@ class ImportManager(private val graph: AppGraph) {
         val resolver = IdResolver(
             graph.anilist, { graph.mangaUpdates.series(it) }, MdIndex(links), TitleIndex(libTitles + catalogueTitles),
             db.manualChoices(), log = ::log, muSearch = { graph.mangaUpdates.search(it) },
+            countries = fromCatalogue?.third.orEmpty(),
         )
         return ImportService(db, ::log).import(rows, fileName, sha256(text), resolver)
     }

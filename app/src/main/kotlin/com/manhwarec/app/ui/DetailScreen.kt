@@ -156,7 +156,7 @@ fun DetailScreen(anilistId: Int, onBack: () -> Unit, onEdit: (String) -> Unit) {
 
                 val d = detail
                 if (d == null) {
-                    if (loaded) Text("No numbers or chart for this series: the catalogue only holds Korean series.",
+                    if (loaded) Text("No numbers or chart for this series: the catalogue holds manhwa and the most-read manga, and this isn't among them.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

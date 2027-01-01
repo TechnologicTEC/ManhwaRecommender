@@ -20,6 +20,12 @@ class SourceParsingTest {
         assertTrue(r.description.orEmpty().none { it == '<' })
     }
 
+    @Test fun anilistListQueries() {
+        // The Korean query is exactly what it was before manga was added.
+        assertEquals("media(type: MANGA, countryOfOrigin: \"KR\", sort: POPULARITY_DESC)", AniListClient.listQuery("KR", "POPULARITY_DESC", comicsOnly = false))
+        assertEquals("media(type: MANGA, countryOfOrigin: \"JP\", format: MANGA, sort: ID_DESC)", AniListClient.listQuery("JP", "ID_DESC", comicsOnly = true))
+    }
+
     @Test fun mangaUpdatesSeries() {
         val s = MangaUpdatesClient.parse(fixture("mangaupdates-tower-of-god.json"))
         assertEquals(13015731700L, s.seriesId)
