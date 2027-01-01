@@ -23,9 +23,11 @@ import com.manhwarec.library.manualChoices
 import com.manhwarec.matching.TitleIndex
 import com.manhwarec.model.LibraryStatus
 import com.manhwarec.model.SeriesKey
+import com.manhwarec.model.SeriesKind
 import com.manhwarec.rec.RecFilter
 import com.manhwarec.rec.Recommendation
 import com.manhwarec.rec.Recommender
+import com.manhwarec.rec.yearsText
 import com.manhwarec.rec.SeriesStatusFilter
 import com.manhwarec.catalog.CatalogSeries
 import com.manhwarec.rec.EvalReport
@@ -149,6 +151,8 @@ class FetchCmd : MrCommand("fetch", "Build the local series catalogue from AniLi
     private val muTop by option("--mu-top", help = "How many popular series get MangaUpdates stats (1 request each)").int().default(600)
     private val popular by option("--popular", help = "Most popular Korean series to take from AniList (max 5000)").int().default(5000)
     private val newest by option("--newest", help = "Newest Korean series to take from AniList").int().default(1000)
+    private val mangaPopular by option("--manga-popular", help = "Most popular manga to take from AniList (max 5000; 0 with --manga-newest 0 = no manga)").int().default(5000)
+    private val mangaNewest by option("--manga-newest", help = "Newest manga to take from AniList").int().default(1000)
 
     override suspend fun AppContext.body() {
         val lib = userDb.library()
@@ -156,9 +160,9 @@ class FetchCmd : MrCommand("fetch", "Build the local series catalogue from AniLi
         val knownMu = lib.allIds().filter { it.anilistId != null && it.muSeriesId != null }.associate { it.anilistId!! to it.muSeriesId!! }
         val started = System.currentTimeMillis()
         val report = CatalogueBuilder(anilist, mangaDex, listOf(mangaDex, mangaUpdates), catalogDb) { echo(it) }
-            .build(BuildOptions(popular, newest, libIds, knownMu, muTop))
+            .build(BuildOptions(popular, newest, mangaPopular, mangaNewest, libIds, knownMu, muTop))
         echo("")
-        echo("Catalogue: ${report.seriesCount} series (${report.koreanCount} Korean); " +
+        echo("Catalogue: ${report.seriesCount} series (${report.koreanCount} manhwa, ${report.mangaCount} manga); " +
             "MangaUpdates stats for ${report.withMangaUpdates}, MangaDex stats for ${report.withMangaDex}.")
         echo("Sources: " + report.sourceHealth.entries.joinToString { "${it.key} ${if (it.value) "ok" else "FAILED"}" })
         report.errors.forEach { (k, v) -> echo("  $k: $v") }
@@ -172,6 +176,9 @@ class RecommendCmd : MrCommand("recommend", "Your top recommendations, overall o
     private val ongoing by option("--ongoing", help = "Only ongoing series").flag()
     private val completed by option("--completed", help = "Only completed series").flag()
     private val minChapters by option("--min-chapters", help = "Only series with at least this many chapters").int()
+    private val manga by option("--manga", help = "Manga instead of manhwa").flag()
+    private val fromYear by option("--from-year", help = "Only series that first came out in this year or later").int()
+    private val toYear by option("--to-year", help = "Only series that first came out in this year or earlier").int()
     private val limit by option("--limit", "-n").int().default(20)
     private val why by option("--why", help = "Show the score breakdown").flag()
 
@@ -179,7 +186,8 @@ class RecommendCmd : MrCommand("recommend", "Your top recommendations, overall o
         val catalog = catalog()
         if (catalog.series.isEmpty()) { echo("No catalogue yet. Run: mr sync  (or mr fetch to build one locally)"); throw ProgramResult(1) }
         val cfg = config()
-        val rec = Recommender(catalog.series.values, cfg)
+        val kind = if (manga) SeriesKind.MANGA else SeriesKind.MANHWA
+        val rec = Recommender.forKind(catalog.series.values, cfg, kind)
         val library = userDb.libraryItems(catalog)
         if (library.isEmpty()) echo("Your library is empty (run mr import), so these are generic picks.\n")
 
@@ -190,14 +198,20 @@ class RecommendCmd : MrCommand("recommend", "Your top recommendations, overall o
             }
         }
         if (ongoing && completed) { echo("Pick one of --ongoing / --completed."); throw ProgramResult(1) }
+        if (fromYear != null && toYear != null && fromYear!! > toYear!!) { echo("--from-year is later than --to-year."); throw ProgramResult(1) }
         val filter = RecFilter(chosen.toSet(), !any,
-            if (ongoing) SeriesStatusFilter.ONGOING else if (completed) SeriesStatusFilter.COMPLETED else null, minChapters)
+            if (ongoing) SeriesStatusFilter.ONGOING else if (completed) SeriesStatusFilter.COMPLETED else null, minChapters, fromYear, toYear)
         val result = rec.recommend(library, userDb.excludedAnilistIds(), filter, limit)
 
         val heading = if (chosen.isEmpty()) "Top ${result.items.size} for you" else
             "Top ${result.items.size} in ${chosen.joinToString(if (any) " or " else " + ")}"
-        echo("$heading  (from ${result.poolSize} Korean series you haven't read)")
+        val years = yearsText(fromYear, toYear)?.let { ", $it" }.orEmpty()
+        echo("$heading$years  (from ${result.poolSize} ${kind.plural} you haven't read)")
+        if (result.poolSize == 0 && manga && catalog.series.values.none { it.record.country == kind.country }) {
+            echo("This catalogue holds no manga yet. Run: mr sync  (or mr fetch)")
+        }
         if (result.skippedUnknownChapters > 0) echo("(${result.skippedUnknownChapters} skipped: chapter count unknown)")
+        if (result.skippedUnknownYear > 0) echo("(${result.skippedUnknownYear} skipped: start year unknown)")
         echo("")
         result.items.forEachIndexed { i, r -> printRec(i + 1, r) }
     }
@@ -215,10 +229,13 @@ class RecommendCmd : MrCommand("recommend", "Your top recommendations, overall o
 }
 
 class GenresCmd : MrCommand("genres", "Main genres, ordered by how much of your history falls in each.") {
+    private val manga by option("--manga", help = "Count manga in the catalogue instead of manhwa").flag()
+
     override suspend fun AppContext.body() {
         val catalog = catalog()
         if (catalog.series.isEmpty()) { echo("No catalogue yet. Run: mr sync  (or mr fetch to build one locally)"); throw ProgramResult(1) }
-        val order = Recommender(catalog.series.values, config()).genreOrder(userDb.libraryItems(catalog))
+        val order = Recommender.forKind(catalog.series.values, config(), if (manga) SeriesKind.MANGA else SeriesKind.MANHWA)
+            .genreOrder(userDb.libraryItems(catalog))
         order.forEach { echo("%-14s %5.1f%% of your history   (%d series in catalogue)".format(it.genre, it.share * 100, it.catalogueCount)) }
     }
 }

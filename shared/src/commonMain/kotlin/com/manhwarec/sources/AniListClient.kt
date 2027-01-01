@@ -19,8 +19,10 @@ interface AniListApi {
     suspend fun byIds(ids: Collection<Int>): List<SeriesRecord>
     suspend fun byMalIds(malIds: Collection<Int>): List<SeriesRecord>
     suspend fun search(query: String, limit: Int = 10): List<SeriesRecord>
-    suspend fun krByPopularity(maxEntries: Int = 5000, progress: (Int) -> Unit = {}): List<SeriesRecord>
-    suspend fun krNewest(maxEntries: Int = 1000, progress: (Int) -> Unit = {}): List<SeriesRecord>
+    /** The most popular series of one country ("KR", "JP"). */
+    suspend fun byPopularity(country: String, maxEntries: Int = 5000, progress: (Int) -> Unit = {}): List<SeriesRecord>
+    /** The newest entries of one country. */
+    suspend fun newest(country: String, maxEntries: Int = 1000, progress: (Int) -> Unit = {}): List<SeriesRecord>
 }
 
 /** AniList GraphQL. Assumes 30 req/min unless the server's headers allow more. */
@@ -39,19 +41,21 @@ class AniListClient(
     override suspend fun search(query: String, limit: Int): List<SeriesRecord> =
         page("media(search: \$q, type: MANGA, sort: SEARCH_MATCH)", "\$q: String", q = query, perPage = limit)
 
-    /** Most popular Korean manga. AniList refuses to page past 5000 entries. */
-    override suspend fun krByPopularity(maxEntries: Int, progress: (Int) -> Unit): List<SeriesRecord> =
-        krList("POPULARITY_DESC", maxEntries, progress)
+    /** Most popular series of a country. AniList refuses to page past 5000 entries. */
+    override suspend fun byPopularity(country: String, maxEntries: Int, progress: (Int) -> Unit): List<SeriesRecord> =
+        countryList(country, "POPULARITY_DESC", maxEntries, progress)
 
-    /** Newest Korean entries, so brand-new series are picked up even before they're popular. */
-    override suspend fun krNewest(maxEntries: Int, progress: (Int) -> Unit): List<SeriesRecord> =
-        krList("ID_DESC", maxEntries, progress)
+    /** Newest entries of a country, so brand-new series are picked up even before they're popular. */
+    override suspend fun newest(country: String, maxEntries: Int, progress: (Int) -> Unit): List<SeriesRecord> =
+        countryList(country, "ID_DESC", maxEntries, progress)
 
-    private suspend fun krList(sort: String, maxEntries: Int, progress: (Int) -> Unit): List<SeriesRecord> {
+    private suspend fun countryList(country: String, sort: String, maxEntries: Int, progress: (Int) -> Unit): List<SeriesRecord> {
+        require(country.length == 2 && country.all { it in 'A'..'Z' }) { "Not a country code: $country" }
+        if (maxEntries <= 0) return emptyList()
         val out = mutableListOf<SeriesRecord>()
         val pages = (minOf(maxEntries, 5000) + 49) / 50
         for (p in 1..pages) {
-            val (items, hasNext) = pageWithInfo("media(type: MANGA, countryOfOrigin: \"KR\", sort: $sort)", "", page = p)
+            val (items, hasNext) = pageWithInfo("media(type: MANGA, countryOfOrigin: \"$country\", sort: $sort)", "", page = p)
             out += items
             progress(out.size)
             if (!hasNext) break

@@ -30,6 +30,9 @@ import kotlinx.serialization.json.buildJsonObject
 data class BuildOptions(
     val popularEntries: Int = 5000,
     val newestEntries: Int = 1000,
+    /** Manga (Japanese) taken from AniList the same way. Both 0: a manhwa-only catalogue. */
+    val mangaPopular: Int = 5000,
+    val mangaNewest: Int = 1000,
     /** Library series: always fetched, whatever their country, so taste can be computed. */
     val libraryAnilistIds: Set<Int> = emptySet(),
     /** MangaUpdates IDs known from your own links (authoritative for those series). */
@@ -45,6 +48,9 @@ data class BuildOptions(
 data class BuildReport(
     val seriesCount: Int,
     val koreanCount: Int,
+    val mangaCount: Int = 0,
+    /** The manga part of the MangaUpdates schedule (it gets what manhwa leaves of the request budget). */
+    val muPlanManga: MuPlan? = null,
     val withMangaUpdates: Int,
     val withMangaDex: Int,
     val sourceHealth: Map<String, Boolean>,
@@ -87,9 +93,17 @@ class CatalogueBuilder(
         var started = currentTimeMillis()
         log("AniList: most popular Korean series...")
         val records = LinkedHashMap<Int, SeriesRecord>()
-        anilist.krByPopularity(opts.popularEntries) { log("  $it") }.forEach { records[it.anilistId] = it }
+        anilist.byPopularity(KR, opts.popularEntries) { log("  $it") }.forEach { records[it.anilistId] = it }
         log("AniList: newest Korean series...")
-        anilist.krNewest(opts.newestEntries) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
+        anilist.newest(KR, opts.newestEntries) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
+        val wantManga = opts.mangaPopular > 0 || opts.mangaNewest > 0
+        if (wantManga) {
+            // After manhwa, and never replacing a record already taken.
+            log("AniList: most popular manga...")
+            anilist.byPopularity(JP, opts.mangaPopular) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
+            log("AniList: newest manga...")
+            anilist.newest(JP, opts.mangaNewest) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
+        }
         val missingLibrary = opts.libraryAnilistIds - records.keys
         if (missingLibrary.isNotEmpty()) {
             log("AniList: ${missingLibrary.size} library series not in those lists...")
@@ -103,13 +117,30 @@ class CatalogueBuilder(
             started = currentTimeMillis()
             try {
                 log("MangaDex: Korean entries and their cross-site links...")
-                mdLinks = mangadex.crawlKorean { n, _ -> if (n % 2000 == 0) log("  $n entries") }
+                mdLinks = mangadex.crawl("ko") { n, _ -> if (n % 2000 == 0) log("  $n entries") }
                 health["mangadex-links"] = true
                 runs += SourceRunEntity(date, "mangadex-links", true, mdLinks.size, null, seconds(started))
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 health["mangadex-links"] = false; errors["mangadex-links"] = e.message ?: e.toString()
                 runs += SourceRunEntity(date, "mangadex-links", false, 0, errors["mangadex-links"], seconds(started))
                 log("  MangaDex links failed: ${e.message}")
+            }
+            if (wantManga) {
+                // Its own source, so a failure here never loses the Korean links above.
+                started = currentTimeMillis()
+                try {
+                    log("MangaDex: Japanese entries and their cross-site links...")
+                    // Only entries that link somewhere: the rest can't map anything and would bloat the download.
+                    val ja = mangadex.crawl("ja") { n, _ -> if (n % 5000 == 0) log("  $n entries") }
+                        .filter { it.anilistId != null || it.malId != null || it.muSeriesId != null }
+                    mdLinks = mdLinks + ja
+                    health["mangadex-links-manga"] = true
+                    runs += SourceRunEntity(date, "mangadex-links-manga", true, ja.size, null, seconds(started))
+                } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                    health["mangadex-links-manga"] = false; errors["mangadex-links-manga"] = e.message ?: e.toString()
+                    runs += SourceRunEntity(date, "mangadex-links-manga", false, 0, errors["mangadex-links-manga"], seconds(started))
+                    log("  MangaDex manga links failed: ${e.message}")
+                }
             }
         }
         val md = MdIndex(mdLinks.map { MdLinkEntity(it.uuid, it.anilistId, it.malId, it.muSeriesId, it.title) })
@@ -125,23 +156,34 @@ class CatalogueBuilder(
         val previous = hist?.latestBefore(date)?.associateBy { it.anilistId }.orEmpty()
 
         var muPlan: MuPlan? = null
+        var muPlanManga: MuPlan? = null
+        fun muCandidates(keep: (SeriesRecord) -> Boolean) = records.values
+            .filter { keep(it) && xrefs[it.anilistId]?.muSeriesId != null }
+            .map { r ->
+                MuCandidate(r.anilistId, r.popularity ?: 0, r.status,
+                    r.startYear?.let { y -> r.startMonth?.let { m -> Day.of(y, m, r.startDay ?: 1) } },
+                    previous[r.anilistId]?.muObserved?.let(Day::parse))
+            }
+        fun logPlan(what: String, p: MuPlan) = log(
+            "MangaUpdates schedule ($what): ${p.daily.size} daily (ongoing/new/popular), ${p.firstTime.size} first time, " +
+                "${p.rotation.size} weekly rotation, ${p.overdue.size} overdue" + if (p.dropped > 0) ", ${p.dropped} left for later" else "")
         val muTargetIds: Set<Int> = if (opts.muSchedule != null) {
-            val candidates = records.values.filter { (it.country == "KR" || it.anilistId in opts.libraryAnilistIds) && xrefs[it.anilistId]?.muSeriesId != null }
-                .map { r ->
-                    MuCandidate(r.anilistId, r.popularity ?: 0, r.status,
-                        r.startYear?.let { y -> r.startMonth?.let { m -> Day.of(y, m, r.startDay ?: 1) } },
-                        previous[r.anilistId]?.muObserved?.let(Day::parse))
-                }
-            MuSchedule.plan(candidates, today, opts.muSchedule).also { p ->
-                muPlan = p
-                log("MangaUpdates schedule: ${p.daily.size} daily (ongoing/new/popular), ${p.firstTime.size} first time, " +
-                    "${p.rotation.size} weekly rotation, ${p.overdue.size} overdue" + if (p.dropped > 0) ", ${p.dropped} left for later" else "")
-            }.all.toSet()
+            // Manhwa (and library series from anywhere else) first; manga gets what's left of the night's requests.
+            val first = MuSchedule.plan(muCandidates { it.country != JP || it.anilistId in opts.libraryAnilistIds }, today, opts.muSchedule)
+            muPlan = first
+            logPlan("manhwa", first)
+            val manga = MuSchedule.plan(
+                muCandidates { it.country == JP && it.anilistId !in opts.libraryAnilistIds }, today, opts.muSchedule,
+                budget = opts.muSchedule.maxPerRun - first.all.size,
+            )
+            if (wantManga) { muPlanManga = manga; logPlan("manga", manga) }
+            (first.all + manga.all).toSet()
         } else {
-            records.values.asSequence()
-                .filter { it.country == "KR" }
+            fun top(country: String, n: Int) = records.values.asSequence()
+                .filter { it.country == country }
                 .sortedByDescending { it.popularity ?: 0 }
-                .take(opts.muTopN).map { it.anilistId }.toSet() + opts.libraryAnilistIds
+                .take(n).map { it.anilistId }.toSet()
+            top(KR, opts.muTopN) + top(JP, opts.muTopN / 2) + opts.libraryAnilistIds
         }
 
         val perSource = mutableMapOf<String, Map<Int, SourceStats>>()
@@ -231,7 +273,9 @@ class CatalogueBuilder(
         )
         return BuildReport(
             seriesCount = records.size,
-            koreanCount = records.values.count { it.country == "KR" },
+            koreanCount = records.values.count { it.country == KR },
+            mangaCount = records.values.count { it.country == JP },
+            muPlanManga = muPlanManga,
             withMangaUpdates = statRows.count { it.muBayesian != null || it.muRankYear != null },
             withMangaDex = statRows.count { it.mdFollows != null },
             sourceHealth = health,
@@ -245,6 +289,8 @@ class CatalogueBuilder(
             historyDays = historyDays,
         )
     }
+
+    private companion object { const val KR = "KR"; const val JP = "JP" }
 
     private fun seconds(startedMs: Long) = ((currentTimeMillis() - startedMs) / 1000).toInt()
 }

@@ -27,8 +27,10 @@ class FakeAniList(private val popular: List<SeriesRecord>, private val newest: L
     override suspend fun byIds(ids: Collection<Int>) = (popular + newest + byId).filter { it.anilistId in ids }.distinctBy { it.anilistId }
     override suspend fun byMalIds(malIds: Collection<Int>) = (popular + newest + byId).filter { it.idMal in malIds }
     override suspend fun search(query: String, limit: Int) = (popular + newest + byId).filter { it.displayTitle.contains(query, true) }
-    override suspend fun krByPopularity(maxEntries: Int, progress: (Int) -> Unit) = popular
-    override suspend fun krNewest(maxEntries: Int, progress: (Int) -> Unit) = newest
+    override suspend fun byPopularity(country: String, maxEntries: Int, progress: (Int) -> Unit) =
+        if (maxEntries <= 0) emptyList() else popular.filter { it.country == country }
+    override suspend fun newest(country: String, maxEntries: Int, progress: (Int) -> Unit) =
+        if (maxEntries <= 0) emptyList() else newest.filter { it.country == country }
 }
 
 class CatalogueBuilderTest {
@@ -40,7 +42,7 @@ class CatalogueBuilderTest {
     @Test fun brokenStatsSourceDoesNotStopTheBuild() = runTest {
         val anilist = FakeAniList(listOf(rec(1, "A"), rec(2, "B")), listOf(rec(2, "B"), rec(3, "C")), listOf(rec(9, "Lib", country = "CN")))
         val links = object : MdLinkSource {
-            override suspend fun crawlKorean(progress: (Int, Int?) -> Unit) = listOf(MdXref("u1", 1, 11, 111L, "A", ""))
+            override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit) = if (language != "ko") emptyList() else listOf(MdXref("u1", 1, 11, 111L, "A", ""))
         }
         val broken = object : StatsSource {
             override val id = "mangaupdates"
@@ -68,7 +70,7 @@ class CatalogueBuilderTest {
     @Test fun aSourceThatStopsPartwayKeepsWhatItFetchedAndIsMarkedFailed() = runTest {
         val anilist = FakeAniList(listOf(rec(1, "A"), rec(2, "B")), emptyList())
         val links = object : MdLinkSource {
-            override suspend fun crawlKorean(progress: (Int, Int?) -> Unit) =
+            override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit) = if (language != "ko") emptyList() else
                 listOf(MdXref("u1", 1, null, 111L, "A", ""), MdXref("u2", 2, null, 222L, "B", ""))
         }
         val stopped = object : StatsSource {
@@ -85,6 +87,88 @@ class CatalogueBuilderTest {
         val loaded = db.load()
         assertEquals(8.1, loaded.series.getValue(1).stats?.muBayesian)
         assertEquals(null, loaded.series.getValue(2).stats?.muBayesian)
+    }
+
+    private fun mdStats() = object : StatsSource {
+        override val id = "mangadex"
+        override suspend fun fetchStats(targets: List<StatsTarget>, progress: (Int, Int) -> Unit) =
+            targets.filter { it.mangadexUuid != null }.associate { it.anilistId to SourceStats(mdFollows = 500) }
+    }
+
+    @Test fun mangaIsFetchedAfterManhwaAndCounted() = runTest {
+        val anilist = FakeAniList(
+            listOf(rec(1, "Manhwa A"), rec(20, "Manga A", country = "JP")),
+            listOf(rec(2, "Manhwa B"), rec(21, "Manga B", country = "JP")),
+        )
+        val links = object : MdLinkSource {
+            override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit) = when (language) {
+                "ko" -> listOf(MdXref("k1", 1, null, 111L, "Manhwa A", ""))
+                // The second one links nowhere, so it isn't worth keeping.
+                else -> listOf(MdXref("j1", 20, null, 222L, "Manga A", ""), MdXref("j2", null, null, null, "Unlinked", ""))
+            }
+        }
+        val report = CatalogueBuilder(anilist, links, listOf(mdStats()), db).build()
+
+        assertEquals(4, report.seriesCount)
+        assertEquals(2, report.koreanCount)
+        assertEquals(2, report.mangaCount)
+        assertTrue(report.sourceHealth.getValue("mangadex-links-manga"))
+        val loaded = db.load()
+        assertEquals("JP", loaded.series.getValue(20).record.country)
+        assertEquals(222L, loaded.series.getValue(20).muSeriesId)
+        assertEquals(500, loaded.series.getValue(20).stats?.mdFollows)
+        assertEquals(setOf(1), loaded.md.alByMu.getValue(111L))
+        assertEquals(2, db.catalog().mdLinks().size)
+    }
+
+    @Test fun noMangaWhenBothMangaCountsAreZero() = runTest {
+        val anilist = FakeAniList(listOf(rec(1, "Manhwa A"), rec(20, "Manga A", country = "JP")), emptyList())
+        val crawled = mutableListOf<String>()
+        val links = object : MdLinkSource {
+            override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit): List<MdXref> { crawled += language; return emptyList() }
+        }
+        val report = CatalogueBuilder(anilist, links, emptyList(), db).build(BuildOptions(mangaPopular = 0, mangaNewest = 0))
+        assertEquals(setOf(1), db.load().series.keys)
+        assertEquals(0, report.mangaCount)
+        assertEquals(listOf("ko"), crawled)
+    }
+
+    @Test fun failedMangaLinksKeepTheKoreanOnes() = runTest {
+        val anilist = FakeAniList(listOf(rec(1, "Manhwa A"), rec(20, "Manga A", country = "JP")), emptyList())
+        val links = object : MdLinkSource {
+            override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit) =
+                if (language == "ko") listOf(MdXref("k1", 1, null, 111L, "Manhwa A", "")) else throw IllegalStateException("MangaDex stopped")
+        }
+        val report = CatalogueBuilder(anilist, links, emptyList(), db).build()
+        assertTrue(report.sourceHealth.getValue("mangadex-links"))
+        assertFalse(report.sourceHealth.getValue("mangadex-links-manga"))
+        assertEquals(111L, db.load().series.getValue(1).muSeriesId)
+        assertEquals(2, report.seriesCount)
+    }
+
+    @Test fun mangaUpdatesBudgetGoesToManhwaFirst() = runTest {
+        // Five of each, all never fetched, and only six requests tonight: all five manhwa, one manga.
+        val manhwa = (1..5).map { rec(it, "Manhwa $it") }
+        val manga = (21..25).map { rec(it, "Manga $it", country = "JP", popularity = 9_999) }
+        val links = object : MdLinkSource {
+            override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit) =
+                (if (language == "ko") manhwa else manga).map { MdXref("u${it.anilistId}", it.anilistId, null, 1000L + it.anilistId, it.displayTitle, "") }
+        }
+        var asked = emptyList<Int>()
+        val mu = object : StatsSource {
+            override val id = "mangaupdates"
+            override suspend fun fetchStats(targets: List<StatsTarget>, progress: (Int, Int) -> Unit): Map<Int, SourceStats> {
+                asked = targets.map { it.anilistId }
+                return emptyMap()
+            }
+        }
+        val report = CatalogueBuilder(FakeAniList(manhwa + manga, emptyList()), links, listOf(mu), db)
+            .build(BuildOptions(muSchedule = MuScheduleOptions(topN = 0, maxPerRun = 6)))
+
+        assertEquals(setOf(1, 2, 3, 4, 5), asked.filter { it < 20 }.toSet())
+        assertEquals(1, asked.count { it > 20 })
+        assertEquals(0, report.muPlan?.dropped)
+        assertEquals(4, report.muPlanManga?.dropped)
     }
 
     @Test fun rebuildReplacesEverything() = runTest {

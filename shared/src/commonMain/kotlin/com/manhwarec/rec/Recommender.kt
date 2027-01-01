@@ -1,6 +1,7 @@
 package com.manhwarec.rec
 
 import com.manhwarec.catalog.CatalogSeries
+import com.manhwarec.model.SeriesKind
 import com.manhwarec.model.SeriesRecord
 import com.manhwarec.rec.ComponentWeights.Companion.COMMUNITY
 import com.manhwarec.rec.ComponentWeights.Companion.MOMENTUM
@@ -20,7 +21,19 @@ data class RecFilter(
     val matchAll: Boolean = true,
     val status: SeriesStatusFilter? = null,
     val minChapters: Int? = null,
+    /** First came out in this year or later. Null = no lower limit. */
+    val fromYear: Int? = null,
+    /** First came out in this year or earlier. Null = no upper limit. */
+    val toYear: Int? = null,
 )
+
+/** "2019–2023", "since 2020", "up to 2015", or null when neither year is set. */
+fun yearsText(from: Int?, to: Int?): String? = when {
+    from != null && to != null -> if (from == to) "$from" else "$from–$to"
+    from != null -> "since $from"
+    to != null -> "up to $to"
+    else -> null
+}
 
 data class Recommendation(
     val series: CatalogSeries,
@@ -30,16 +43,28 @@ data class Recommendation(
     val reasons: List<String>,
 )
 
-data class RecResult(val items: List<Recommendation>, val poolSize: Int, val skippedUnknownChapters: Int)
+data class RecResult(
+    val items: List<Recommendation>, val poolSize: Int, val skippedUnknownChapters: Int,
+    /** Left out because a year filter is on and AniList doesn't know when they started. */
+    val skippedUnknownYear: Int = 0,
+)
 
 data class GenreShare(val genre: String, val share: Double, val catalogueCount: Int)
 
 /**
  * Scores every eligible catalogue series against your library. Explainable by construction: the
  * score is a weighted sum of six parts, and the reasons are the parts that contributed most.
+ *
+ * A recommender only holds the series of its own countries ([RecConfig.countries]): the rest of
+ * [all] is ignored. So the manhwa lists are the same whether or not the catalogue also holds manga,
+ * and the manga lists come from a second recommender ([forKind]). Your library still counts whatever
+ * its country: a library series from elsewhere is described from its own record.
  */
-class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig = RecConfig()) {
+class Recommender(all: Collection<CatalogSeries>, private val cfg: RecConfig = RecConfig()) {
     val config: RecConfig get() = cfg
+    private val catalog: List<CatalogSeries> = all.filter { it.record.country in cfg.countries }
+    /** Manhwa, manga… when this recommender is for exactly one of them. */
+    val kind: SeriesKind? = cfg.countries.singleOrNull()?.let(SeriesKind::ofCountry)
     private val byId: Map<Int, CatalogSeries> = catalog.associateBy { it.anilistId }
     private val features = FeatureSpace(catalog.map { it.record }, cfg)
     private val vectors: Map<Int, SparseVec> = catalog.associate { it.anilistId to features.vector(it.record) }
@@ -130,6 +155,7 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
         val libraryIds = library.mapNotNull { it.anilistId }.toSet()
 
         var unknownChapters = 0
+        var unknownYear = 0
         val genreSet = filter.genres.map { it.lowercase() }.toSet()
         val pool = byId.values.filter { s ->
             if (s.anilistId in excluded || s.anilistId in libraryIds || !isEligible(s)) return@filter false
@@ -149,9 +175,16 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
                 if (ch == null) { unknownChapters++; return@filter false }
                 if (ch < filter.minChapters) return@filter false
             }
+            // Last, so "year unknown" only counts series that pass everything else.
+            if (filter.fromYear != null || filter.toYear != null) {
+                val y = r.startYear
+                if (y == null) { unknownYear++; return@filter false }
+                if (filter.fromYear != null && y < filter.fromYear) return@filter false
+                if (filter.toYear != null && y > filter.toYear) return@filter false
+            }
             true
         }
-        if (pool.isEmpty()) return RecResult(emptyList(), 0, unknownChapters)
+        if (pool.isEmpty()) return RecResult(emptyList(), 0, unknownChapters, unknownYear)
 
         class Raw(
             val s: CatalogSeries, val taste: Double, val neighbours: Double, val near: List<Pair<LibraryItem, Double>>,
@@ -242,7 +275,7 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
             val r = raws[i]
             Recommendation(r.s, score, comps, if (explain) explain(r.s, comps, r.near, r.communityFrom, r.muGain, profile) else emptyList())
         }
-        return RecResult(items, pool.size, unknownChapters)
+        return RecResult(items, pool.size, unknownChapters, unknownYear)
     }
 
     private fun explain(
@@ -291,7 +324,13 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
         }
         // Only parts that actually moved the score are given as reasons.
         return reasons.filter { it.first > 0.0 }.sortedByDescending { it.first }.take(3).map { it.second }
-            .ifEmpty { listOf("Popular and well rated among Korean series you haven't read") }
+            .ifEmpty { listOf("Popular and well rated among ${(kind ?: SeriesKind.MANHWA).plural} you haven't read") }
+    }
+
+    /** First and last start year among the series this recommender can suggest. Null when none has one. */
+    fun yearRange(): IntRange? {
+        val years = byId.values.filter(::isEligible).mapNotNull { it.record.startYear }
+        return if (years.isEmpty()) null else years.min()..years.max()
     }
 
     /** A catalogue series by AniList ID, or null when the catalogue doesn't have it. */
@@ -356,6 +395,10 @@ class Recommender(catalog: Collection<CatalogSeries>, private val cfg: RecConfig
     }
 
     companion object {
+        /** The recommender for one kind: same weights and settings, that kind's series only. */
+        fun forKind(all: Collection<CatalogSeries>, cfg: RecConfig, kind: SeriesKind): Recommender =
+            Recommender(all, cfg.copy(countries = setOf(kind.country)))
+
         /**
          * Growth per month relative to size: gain / (current + prior). Uses the 30-day change when
          * there is one, otherwise the 7-day change scaled to a month. Null without history.

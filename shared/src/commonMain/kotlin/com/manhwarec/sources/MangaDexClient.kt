@@ -25,7 +25,8 @@ data class MdXref(
 
 /** Source of cross-site links (an interface so tests can fake it). */
 interface MdLinkSource {
-    suspend fun crawlKorean(progress: (Int, Int?) -> Unit = { _, _ -> }): List<MdXref>
+    /** Every MangaDex entry in one original language ("ko", "ja") with its links to other sites. */
+    suspend fun crawl(language: String = "ko", progress: (Int, Int?) -> Unit = { _, _ -> }): List<MdXref>
 }
 
 /** MangaDex public API. Its list endpoint can't page past 10,000, so we walk by creation date. */
@@ -36,12 +37,13 @@ class MangaDexClient(
 ) : StatsSource, MdLinkSource {
     override val id = "mangadex"
 
-    override suspend fun crawlKorean(progress: (Int, Int?) -> Unit): List<MdXref> {
+    override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit): List<MdXref> {
+        require(language.length in 2..5 && language.all { it in 'a'..'z' || it == '-' }) { "Not a language code: $language" }
         val seen = LinkedHashMap<String, MdXref>()
         var since: String? = null
         while (true) {
             val url = buildString {
-                append("$BASE/manga?limit=100&originalLanguage%5B%5D=ko&order%5BcreatedAt%5D=asc")
+                append("$BASE/manga?limit=100&originalLanguage%5B%5D=$language&order%5BcreatedAt%5D=asc")
                 listOf("safe", "suggestive", "erotica", "pornographic").forEach { append("&contentRating%5B%5D=$it") }
                 if (since != null) append("&createdAtSince=$since")
             }

@@ -68,7 +68,7 @@ class ImportManager(private val graph: AppGraph) {
         val catalogueTitles = fromCatalogue?.first.orEmpty().mapValues { (k, v) -> v + libTitles[k].orEmpty() }
         val links = fromCatalogue?.second?.takeIf { it.isNotEmpty() } ?: run {
             log("No catalogue yet; fetching MangaDex cross-links to check IDs...")
-            graph.mangaDex.crawlKorean { n, _ -> if (n % 2000 == 0) log("  $n MangaDex entries") }
+            graph.mangaDex.crawl("ko") { n, _ -> if (n % 2000 == 0) log("  $n MangaDex entries") }
                 .map { MdLinkEntity(it.uuid, it.anilistId, it.malId, it.muSeriesId, it.title) }
         }
         val resolver = IdResolver(

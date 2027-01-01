@@ -36,9 +36,11 @@ class RefreshCmd : MrCommand("refresh", "Nightly job: rebuild the catalogue, add
     private val dir by option("--data-dir", help = "Folder for history.db, catalog.db and the HTTP cache (default data/server)")
     private val publishDir by option("--publish-dir", help = "Also write $CATALOG_ASSET and $MANIFEST_ASSET here, ready to upload")
     private val muTop by option("--mu-top", help = "Most popular series refreshed on MangaUpdates every day").int().default(600)
-    private val muMax by option("--mu-max", help = "Safety cap on MangaUpdates requests per run (~1 per second)").int().default(4000)
+    private val muMax by option("--mu-max", help = "Safety cap on MangaUpdates requests per run (~1 per second)").int().default(6000)
     private val popular by option("--popular", help = "Most popular Korean series to take from AniList (max 5000)").int().default(5000)
     private val newest by option("--newest", help = "Newest Korean series to take from AniList").int().default(1000)
+    private val mangaPopular by option("--manga-popular", help = "Most popular manga to take from AniList (max 5000; 0 with --manga-newest 0 = no manga)").int().default(5000)
+    private val mangaNewest by option("--manga-newest", help = "Newest manga to take from AniList").int().default(1000)
     private val date by option("--date", help = "Snapshot date (YYYY-MM-DD), for testing. Default: today (UTC)")
 
     override fun dataDir(root: File): File = dir?.let(::File) ?: File(root, "data/server")
@@ -50,7 +52,8 @@ class RefreshCmd : MrCommand("refresh", "Nightly job: rebuild the catalogue, add
         echo("Refreshing for ${Day.iso(today)} in ${dataDir.path} (history: ${if (historyFile.exists()) "${historyFile.length() / 1024} KB" else "new"})")
         val report: BuildReport = try {
             CatalogueBuilder(anilist, mangaDex, listOf(mangaDex, mangaUpdates), catalogDb, historyDb) { echo(it) }
-                .build(BuildOptions(popular, newest, muSchedule = MuScheduleOptions(topN = muTop, maxPerRun = muMax), today = today))
+                .build(BuildOptions(popular, newest, mangaPopular, mangaNewest,
+                    muSchedule = MuScheduleOptions(topN = muTop, maxPerRun = muMax), today = today))
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             // AniList is required, so this is the one failure that stops the job (and fails the workflow).
             annotate("error", "Refresh failed", e.message ?: e.toString())
@@ -59,7 +62,7 @@ class RefreshCmd : MrCommand("refresh", "Nightly job: rebuild the catalogue, add
         }
 
         echo("")
-        echo("Catalogue: ${report.seriesCount} series; MangaUpdates numbers for ${report.withMangaUpdates} " +
+        echo("Catalogue: ${report.seriesCount} series (${report.koreanCount} manhwa, ${report.mangaCount} manga); MangaUpdates numbers for ${report.withMangaUpdates} " +
             "(${report.carriedMu} carried from earlier days), MangaDex for ${report.withMangaDex} (${report.carriedMd} carried).")
         echo("History: ${report.historyDays} day(s); ${report.deltaCount} series with 7/30-day changes; ${report.trendCount} trend rows.")
         report.runs.forEach { r ->
@@ -114,12 +117,15 @@ class RefreshCmd : MrCommand("refresh", "Nightly job: rebuild the catalogue, add
         val path = System.getenv("GITHUB_STEP_SUMMARY") ?: return
         val text = buildString {
             appendLine("### Catalogue refresh")
-            appendLine("${r.seriesCount} series, ${r.historyDays} day(s) of history, ${r.deltaCount} with 7/30-day changes. Took $minutes min.")
+            appendLine("${r.seriesCount} series (${r.koreanCount} manhwa, ${r.mangaCount} manga), ${r.historyDays} day(s) of history, ${r.deltaCount} with 7/30-day changes. Took $minutes min.")
             appendLine()
             appendLine("| Source | Status | Items | Seconds | Note |")
             appendLine("|---|---|---|---|---|")
             r.runs.forEach { appendLine("| ${it.source} | ${if (it.ok) "ok" else "**failed** (numbers carried forward)"} | ${it.items} | ${it.durationS} | ${it.errors ?: ""} |") }
-            r.muPlan?.let { appendLine(); appendLine("MangaUpdates: ${it.daily.size} daily, ${it.firstTime.size} first time, ${it.rotation.size} weekly rotation, ${it.overdue.size} overdue.") }
+            fun plan(what: String, p: com.manhwarec.catalog.MuPlan) = appendLine("MangaUpdates ($what): ${p.daily.size} daily, ${p.firstTime.size} first time, " +
+                "${p.rotation.size} weekly rotation, ${p.overdue.size} overdue" + (if (p.dropped > 0) ", ${p.dropped} left for later" else "") + ".")
+            r.muPlan?.let { appendLine(); plan("manhwa", it) }
+            r.muPlanManga?.let { plan("manga", it) }
         }
         runCatching { File(path).appendText(text) }
     }
