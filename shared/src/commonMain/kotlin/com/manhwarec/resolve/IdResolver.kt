@@ -88,8 +88,13 @@ class IdResolver(
     private val log: (String) -> Unit = {},
     /** MangaUpdates title search, to offer MangaUpdates-only matches for rows AniList doesn't know. */
     private val muSearch: suspend (String) -> List<MuSearchHit> = { emptyList() },
-    /** Country of each catalogue series (AniList ID -> "KR", "JP"…), so a manhwa can win a tie without asking AniList. */
+    /**
+     * Country of each catalogue comic (AniList ID -> "KR", "JP"…), so a manhwa can win a tie without asking
+     * AniList. Novels and one-shots must be left out: they're never "the manhwa".
+     */
     private val countries: Map<Int, String> = emptyMap(),
+    /** AniList IDs already in the library. A tie that involves one of them is never settled automatically. */
+    private val inLibrary: Set<Int> = emptySet(),
 ) {
     private val muCache = mutableMapOf<Long, MuSeries?>()
     private val recCache = mutableMapOf<Int, SeriesRecord?>()
@@ -178,7 +183,7 @@ class IdResolver(
         }.filter { it.format != "NOVEL" }
         searched.forEach { recCache[it.anilistId] = it }
         val cands = local + searched.filter { r -> bestSimilarity(queries, r.titles.all()) >= 0.7 }.map { MatchCandidate(SeriesKey.anilist(it.anilistId), listOf(it.displayTitle) + it.titles.all()) }
-        val result = preferManhwa(bestMatch(queries, cands))
+        val result = preferManhwa(bestMatch(queries, cands), l)
         var yearNote = ""
         var linkProblems = emptyList<String>()
         if (result.confident) {
@@ -275,18 +280,28 @@ class IdResolver(
         ReviewCandidate(rec.anilistId, null, rec.displayTitle, bestSimilarity(listOf(title), rec.titles.all()), note)
 
     /**
-     * Manhwa first: when a Korean series ties for the best title match and everything else that close
-     * is known to be from another country (a manga with the same name), the match is the manhwa rather
-     * than a question for the review list. Anything less clear-cut is left exactly as it was: two Korean
-     * series, a series whose country isn't known, or a manhwa that only comes close to the best score.
+     * Manhwa first: when a Korean comic ties for the best title match and everything else that close is
+     * known to be a comic from another country (a manga with the same name), the match is the manhwa
+     * rather than a question for the review list. Kept deliberately narrow, because a wrong guess quietly
+     * adds the wrong series. It is left exactly as it was (review) when:
+     *  - the row has any link: a link to the Japanese series would be ignored by a title-only choice;
+     *  - one of the tied series is already in the library: the row may well be that one;
+     *  - there are two Korean series, a country isn't known, or one is a novel or one-shot;
+     *  - the manhwa only comes close to the best score.
      * The usual checks (year, the row's links) still apply to the manhwa afterwards.
      */
-    private fun preferManhwa(result: MatchResult): MatchResult {
+    private fun preferManhwa(result: MatchResult, links: RowLinks): MatchResult {
+        if (links.hasAny) return result
         if (result.best == null || result.confident || result.score < MatchResult.ACCEPT_SCORE) return result
         val close = result.ranked.takeWhile { result.score - it.second < MatchResult.ACCEPT_MARGIN }
         if (close.size !in 2..6) return result
+        val ids = close.map { (c, _) -> SeriesKey.anilistIdOf(c.key) }
+        if (ids.any { it == null || it in inLibrary }) return result
         // Only what's already known (this import's lookups and the catalogue): no extra requests for a tie-break.
-        val from = close.map { (c, _) -> SeriesKey.anilistIdOf(c.key)?.let { recCache[it]?.country ?: countries[it] } }
+        val from = ids.map { id ->
+            val rec = recCache[id]
+            if (rec != null && rec.format in NOT_COMICS) null else rec?.country ?: countries[id]
+        }
         if (from.any { it == null }) return result
         val manhwa = close.filterIndexed { i, _ -> from[i] == SeriesKind.MANHWA.country }.singleOrNull() ?: return result
         if (manhwa.second < result.score) return result
@@ -314,6 +329,8 @@ class IdResolver(
     companion object {
         /** Minimum title agreement between two sites before their link pairing is trusted. */
         const val TITLE_AGREEMENT = 0.80
+        /** AniList formats that are never "the manhwa" or "the manga" (the recommender leaves them out too). */
+        val NOT_COMICS = setOf("NOVEL", "ONE_SHOT")
 
         /**
          * How an earlier answer is remembered: the row's MangaFire title exactly (ignoring case and outer

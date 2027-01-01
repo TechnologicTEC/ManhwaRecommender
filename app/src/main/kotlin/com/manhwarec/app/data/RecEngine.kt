@@ -91,7 +91,8 @@ class RecEngine(private val graph: AppGraph) {
 
     private val results = ConcurrentHashMap<ListKey, Pair<Inputs, RecUi>>()
     private val genres = ConcurrentHashMap<SeriesKind, Pair<Inputs, List<GenreShare>>>()
-    private val years = ConcurrentHashMap<SeriesKind, Pair<Int, IntRange?>>()
+    /** Keyed by catalogue version and settings: the range covers only what can be suggested (adult, formats). */
+    private val years = ConcurrentHashMap<SeriesKind, Pair<Pair<Int, RecConfig>, IntRange?>>()
     private val reasons = ConcurrentHashMap<Int, List<String>>()
 
     private fun inputs() = Inputs(graph.library.rows.value, graph.library.excluded.value, graph.catalog.version.value, graph.weights.current.value.config)
@@ -172,7 +173,10 @@ class RecEngine(private val graph: AppGraph) {
             Log.w(AppGraph.TAG, "Recommendations failed", e)
             return RecUi.Failed(e.message ?: e.toString())
         }
-        if (results.size > 12) results.clear()
+        // By Genre makes a new list per genre and year choice. Trim those, never For You's own lists, which
+        // would otherwise be recomputed (with the loading steps) after a few minutes of trying years.
+        if (results.size > 24) results.keys.removeAll { it.filter.genres.isNotEmpty() || it.filter.fromYear != null || it.filter.toYear != null }
+        if (results.size > 48) results.clear()
         results[key] = inputs to ui
         ui.result.items.forEach { reasons[it.series.anilistId] = it.reasons }
         return ui
@@ -195,7 +199,7 @@ class RecEngine(private val graph: AppGraph) {
 
     /** First and last year a series of that kind came out, for By Genre's year pickers. Null when unknown. */
     suspend fun yearRange(kind: SeriesKind = SeriesKind.MANHWA): IntRange? {
-        val version = graph.catalog.version.value
+        val version = graph.catalog.version.value to graph.weights.current.value.config
         years[kind]?.let { (v, r) -> if (v == version) return r }
         val s = try { session() } catch (e: CancellationException) { throw e } catch (e: Exception) { null } ?: return null
         val r = try {

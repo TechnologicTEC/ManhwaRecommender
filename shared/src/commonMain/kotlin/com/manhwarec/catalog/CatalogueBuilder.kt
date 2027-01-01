@@ -114,6 +114,7 @@ class CatalogueBuilder(
         runs += SourceRunEntity(date, "anilist", true, records.size, null, seconds(started))
 
         var mdLinks: List<MdXref> = emptyList()
+        var mangaLinks: List<MdXref> = emptyList()
         if (mangadex != null) {
             started = currentTimeMillis()
             try {
@@ -126,15 +127,23 @@ class CatalogueBuilder(
                 runs += SourceRunEntity(date, "mangadex-links", false, 0, errors["mangadex-links"], seconds(started))
                 log("  MangaDex links failed: ${e.message}")
             }
-            if (wantManga) {
-                // Its own source, so a failure here never loses the Korean links above.
+            // Its own source, so a failure here never loses the Korean links above. Skipped when the Korean
+            // crawl failed: the link table is then published empty, as before, which is what tells the app
+            // and the CLI to fetch the Korean links themselves for an import.
+            if (wantManga && health["mangadex-links"] == true) {
                 started = currentTimeMillis()
                 try {
                     log("MangaDex: Japanese entries and their cross-site links...")
-                    // Only entries that link somewhere: the rest can't map anything and would bloat the download.
-                    val ja = mangadex.crawl("ja") { n, _ -> if (n % 5000 == 0) log("  $n entries") }
-                        .filter { it.anilistId != null || it.malId != null || it.muSeriesId != null }
-                    mdLinks = mdLinks + ja
+                    var listed: Int? = null
+                    val all = mangadex.crawl("ja") { n, total -> if (listed == null) listed = total; if (n % 5000 == 0) log("  $n entries") }
+                    // The crawl walks by creation time; if it ever stops well short of what MangaDex says it has,
+                    // that's a failure to record, not a smaller table to publish.
+                    listed?.let { check(all.size >= it * 0.9) { "MangaDex lists $it Japanese entries but the crawl stopped at ${all.size}" } }
+                    // Only the manga in this catalogue: MangaDex has about 70,000 Japanese entries, and keeping
+                    // them all would add about 7 MB to every download for series the catalogue doesn't hold.
+                    val ja = all.filter { it.anilistId != null && records[it.anilistId]?.country == JP }
+                    log("  ${all.size} entries${listed?.let { " of $it" }.orEmpty()}; ${ja.size} are manga in this catalogue")
+                    mangaLinks = ja
                     health["mangadex-links-manga"] = true
                     runs += SourceRunEntity(date, "mangadex-links-manga", true, ja.size, null, seconds(started))
                 } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -144,10 +153,16 @@ class CatalogueBuilder(
                 }
             }
         }
-        val md = MdIndex(mdLinks.map { MdLinkEntity(it.uuid, it.anilistId, it.malId, it.muSeriesId, it.title) })
+        fun index(links: List<MdXref>) = MdIndex(links.map { MdLinkEntity(it.uuid, it.anilistId, it.malId, it.muSeriesId, it.title) })
+        // Manga are mapped from the Japanese links; everything else from the Korean ones alone, exactly as
+        // before manga was added, so a stray Japanese entry can never blur a manhwa's IDs.
+        val mdKorean = index(mdLinks)
+        val mdManga = index(mangaLinks)
+        mdLinks = mdLinks + mangaLinks
 
         val xrefs = records.values.associate { r ->
             val id = r.anilistId
+            val md = if (r.country == JP) mdManga else mdKorean
             val mu = opts.knownMuIds[id] ?: md.muByAl[id]?.singleOrNull()
             id to SeriesXrefEntity(id, r.idMal ?: md.malByAl[id]?.singleOrNull(), mu, md.uuidByAl[id])
         }

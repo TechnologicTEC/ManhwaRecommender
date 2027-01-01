@@ -103,8 +103,9 @@ class CatalogueBuilderTest {
         val links = object : MdLinkSource {
             override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit) = when (language) {
                 "ko" -> listOf(MdXref("k1", 1, null, 111L, "Manhwa A", ""))
-                // The second one links nowhere, so it isn't worth keeping.
-                else -> listOf(MdXref("j1", 20, null, 222L, "Manga A", ""), MdXref("j2", null, null, null, "Unlinked", ""))
+                // Only links for manga in this catalogue are kept: not an unlinked entry, not a manga it doesn't hold.
+                else -> listOf(MdXref("j1", 20, null, 222L, "Manga A", ""), MdXref("j2", null, null, null, "Unlinked", ""),
+                    MdXref("j3", 777, null, 333L, "Manga the catalogue doesn't hold", ""))
             }
         }
         val report = CatalogueBuilder(anilist, links, listOf(mdStats()), db).build()
@@ -152,6 +153,56 @@ class CatalogueBuilderTest {
         assertFalse(report.sourceHealth.getValue("mangadex-links-manga"))
         assertEquals(111L, db.load().series.getValue(1).muSeriesId)
         assertEquals(2, report.seriesCount)
+    }
+
+    @Test fun aJapaneseCrawlThatStopsShortIsAFailure() = runTest {
+        val anilist = FakeAniList(listOf(rec(1, "Manhwa A"), rec(20, "Manga A", country = "JP")), emptyList())
+        val links = object : MdLinkSource {
+            override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit): List<MdXref> {
+                if (language == "ko") return listOf(MdXref("k1", 1, null, 111L, "Manhwa A", ""))
+                progress(1, 500) // MangaDex says 500, the crawl ends with 1
+                return listOf(MdXref("j1", 20, null, 222L, "Manga A", ""))
+            }
+        }
+        val report = CatalogueBuilder(anilist, links, emptyList(), db).build()
+        assertFalse(report.sourceHealth.getValue("mangadex-links-manga"))
+        assertTrue(report.sourceHealth.getValue("mangadex-links"))
+        assertEquals(listOf("k1"), db.catalog().mdLinks().map { it.mangadexUuid })
+    }
+
+    @Test fun failedKoreanLinksPublishAnEmptyTableAsBefore() = runTest {
+        // An empty table is what makes the app and the CLI fetch the Korean links themselves for an import.
+        val anilist = FakeAniList(listOf(rec(1, "Manhwa A"), rec(20, "Manga A", country = "JP")), emptyList())
+        val crawled = mutableListOf<String>()
+        val links = object : MdLinkSource {
+            override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit): List<MdXref> {
+                crawled += language
+                if (language == "ko") throw IllegalStateException("MangaDex stopped")
+                return listOf(MdXref("j1", 20, null, 222L, "Manga A", ""))
+            }
+        }
+        val report = CatalogueBuilder(anilist, links, emptyList(), db).build()
+        assertFalse(report.sourceHealth.getValue("mangadex-links"))
+        assertEquals(listOf("ko"), crawled)
+        assertTrue(db.catalog().mdLinks().isEmpty())
+    }
+
+    @Test fun aManhwaIsMappedFromTheKoreanLinksOnly() = runTest {
+        // A Japanese MangaDex entry that also points at the manhwa must not make its MangaUpdates ID ambiguous.
+        val anilist = FakeAniList(listOf(rec(1, "Manhwa A"), rec(20, "Manga A", country = "JP")), emptyList())
+        val links = object : MdLinkSource {
+            override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit) = when (language) {
+                "ko" -> listOf(MdXref("k1", 1, 11, 111L, "Manhwa A", ""))
+                else -> listOf(MdXref("j9", 1, 99, 999L, "Manhwa A (JP edition)", ""), MdXref("j1", 20, null, 222L, "Manga A", ""))
+            }
+        }
+        CatalogueBuilder(anilist, links, emptyList(), db).build()
+        val loaded = db.load()
+        assertEquals(111L, loaded.series.getValue(1).muSeriesId)
+        assertEquals(222L, loaded.series.getValue(20).muSeriesId)
+        val x = db.catalog().xrefs().single { it.anilistId == 1 }
+        assertEquals(11, x.malId)
+        assertEquals("k1", x.mangadexUuid)
     }
 
     @Test fun mangaUpdatesBudgetGoesToManhwaFirst() = runTest {

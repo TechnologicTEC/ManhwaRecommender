@@ -142,7 +142,9 @@ abstract class CatalogDao {
     @Query("SELECT COUNT(*) FROM series") abstract suspend fun seriesCount(): Int
     @Query("SELECT COUNT(*) FROM series WHERE country = :country") abstract suspend fun countOfCountry(country: String): Int
     @Query("SELECT anilistId FROM series WHERE country = :country") abstract suspend fun idsOfCountry(country: String): List<Int>
-    @Query("SELECT anilistId, country FROM series WHERE country IS NOT NULL") abstract suspend fun countries(): List<CatalogSeriesCountry>
+    /** Country of every comic in the catalogue: novels and one-shots are left out (see IdResolver's tie-break). */
+    @Query("SELECT anilistId, country FROM series WHERE country IS NOT NULL AND (format IS NULL OR format NOT IN ('NOVEL', 'ONE_SHOT'))")
+    abstract suspend fun comicCountries(): List<CatalogSeriesCountry>
     @Query("SELECT anilistId, displayTitle, popularity FROM series") abstract suspend fun heads(): List<CatalogSeriesHead>
     @Query("SELECT * FROM series WHERE anilistId IN (:ids)") abstract suspend fun seriesByIds(ids: List<Int>): List<CatalogSeriesEntity>
     @Query("SELECT * FROM series_xref WHERE anilistId IN (:ids)") abstract suspend fun xrefsByIds(ids: List<Int>): List<SeriesXrefEntity>

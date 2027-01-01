@@ -116,14 +116,15 @@ fun sourceName(id: String): String = sourceNames[id] ?: id
 
 private val sourceNames = mapOf(
     "anilist" to "AniList", "mangaupdates" to "MangaUpdates", "mangadex" to "MangaDex", "mangadex-links" to "MangaDex's cross-site links",
+    "mangadex-links-manga" to "MangaDex's cross-site links for manga",
 )
 
-/** How old the catalogue is in whole days, or null when unknown. */
 /** "5,912 manhwa · 5,804 manga" (just the manhwa for a catalogue from before manga was added). */
 fun catalogueCounts(info: CatalogInfo): String =
     if (info.mangaCount == 0) "${thousands(info.seriesCount)} Korean series"
     else "${thousands(info.manhwaCount)} manhwa · ${thousands(info.mangaCount)} manga"
 
+/** How old the catalogue is in whole days, or null when unknown. */
 fun CatalogInfo.ageDays(now: Long = System.currentTimeMillis()): Int? = builtAt?.let { ((now - it) / 86_400_000L).toInt() }
 
 /** After this many days without a new catalogue, say so. The nightly update normally runs every day. */
