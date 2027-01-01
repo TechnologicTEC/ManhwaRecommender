@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.horizontalScroll
@@ -160,12 +161,19 @@ internal fun YearRow(from: Int?, to: Int?, range: IntRange?, onChange: (Int?, In
 @Composable
 private fun YearChip(label: String, year: Int?, years: List<Int>, onPick: (Int?) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    // The list is long (manga goes back decades): open it at the chosen year, not always at the newest.
+    val scroll = rememberScrollState()
+    val rowHeight = with(LocalDensity.current) { 48.dp.roundToPx() }
+    LaunchedEffect(open) {
+        val at = years.indexOf(year)
+        if (open && at > 2) scroll.scrollTo((at - 2) * rowHeight)
+    }
     Box {
         PillChip(
             "$label: ${year ?: "Any"}", selected = year != null, onClick = { open = true }, showCheck = false,
             trailingIcon = R.drawable.ic_expand,
         )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 360.dp)) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 360.dp), scrollState = scroll) {
             DropdownMenuItem(text = { Text("Any") }, onClick = { open = false; onPick(null) })
             years.forEach { y ->
                 DropdownMenuItem(

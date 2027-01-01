@@ -98,9 +98,12 @@ class IdResolver(
 ) {
     private val muCache = mutableMapOf<Long, MuSeries?>()
     private val recCache = mutableMapOf<Int, SeriesRecord?>()
+    /** AniList IDs that rows of this import point at by link, or that earlier rows resolved to. */
+    private val claimed = mutableSetOf<Int>()
 
     suspend fun resolve(rows: List<CsvRow>): List<ResolvedRow> {
         val links = rows.map(RowLinks::of)
+        claimed += links.mapNotNull { it.al }
         anilist.byIds(links.mapNotNull { it.al } + manual.values).forEach { recCache[it.anilistId] = it }
         val malIds = links.filter { it.al == null || recCache[it.al] == null }.mapNotNull { it.mal }
         val byMal = if (malIds.isEmpty()) emptyMap() else
@@ -119,6 +122,7 @@ class IdResolver(
             val muSeries = l.mu?.let { mu(it) }
             var res = resolveOne(row, l, muSeries, byMal)
             if (res is Resolution.Resolved) {
+                claimed += res.record.anilistId
                 val prev = seen.putIfAbsent(res.record.anilistId, row.line)
                 if (prev != null) {
                     res = Resolution.NeedsReview(ReviewReason.DUPLICATE, "Same series as CSV line $prev",
@@ -285,7 +289,8 @@ class IdResolver(
      * rather than a question for the review list. Kept deliberately narrow, because a wrong guess quietly
      * adds the wrong series. It is left exactly as it was (review) when:
      *  - the row has any link: a link to the Japanese series would be ignored by a title-only choice;
-     *  - one of the tied series is already in the library: the row may well be that one;
+     *  - one of the tied series is already in the library, or another row of this import is that series
+     *    (by its link, or resolved earlier): this row may well be the other one of the pair;
      *  - there are two Korean series, a country isn't known, or one is a novel or one-shot;
      *  - the manhwa only comes close to the best score.
      * The usual checks (year, the row's links) still apply to the manhwa afterwards.
@@ -296,7 +301,7 @@ class IdResolver(
         val close = result.ranked.takeWhile { result.score - it.second < MatchResult.ACCEPT_MARGIN }
         if (close.size !in 2..6) return result
         val ids = close.map { (c, _) -> SeriesKey.anilistIdOf(c.key) }
-        if (ids.any { it == null || it in inLibrary }) return result
+        if (ids.any { it == null || it in inLibrary || it in claimed }) return result
         // Only what's already known (this import's lookups and the catalogue): no extra requests for a tie-break.
         val from = ids.map { id ->
             val rec = recCache[id]

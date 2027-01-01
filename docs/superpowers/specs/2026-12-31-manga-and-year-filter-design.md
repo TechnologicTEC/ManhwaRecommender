@@ -38,13 +38,13 @@ How the lists are computed (my call):
 1. **One recommender per kind, built from that kind's series only (chosen).** The manhwa recommender never sees a manga record, so its lists are identical with or without manga in the catalogue; a test pins this. The manga recommender is only built the first time manga is opened.
 2. One recommender over everything, filtered by country at the end. Less code and memory, but the genre/tag weighting (how rare a tag is) and the percentiles would be computed over both kinds, so adding manga would quietly reshuffle the manhwa lists.
 
-The cost of the chosen way: AniList's "readers of X recommend Y" links are not followed from a manhwa to a manga or back. A manga you read still shapes both lists through its genres and tags, and it still receives links from series of the list's own kind.
+The cost of the chosen way is small: each list only reads the "readers of X recommend Y" links recorded on its own kind's pages. A manga whose AniList page recommends a manhwa you read still gets that link (seen on real data: "AniList readers of Tower of God recommend it" on a manga); a link recorded only on the manhwa's page, pointing at a manga, is not seen by the manga list, and the other way round. Series you read of either kind shape both lists through their genres and tags.
 
 ## My calls (not asked; say if any is wrong)
 
 - One set of weights for both kinds. Tuning and `mr eval` stay manhwa-only.
-- No catalogue format change: the tables are the same, and an app older than 2.3 ignores the Japanese rows. So the nightly job can change before the app does.
-- The switch is **not saved**: every start opens on Manhwa. Genre and year choices are kept **separately for manhwa and manga**.
+- No catalogue format change: the tables are the same, so an app older than 2.3 still reads the new catalogue. It is slightly worse off with it, though (2.2.1 works out tag rarity over every series in the file, so its manhwa lists shift a little), so 2.3 should be installed before or right after the nightly job starts publishing manga.
+- The switch is **not saved**, and is set back on every fresh start of the app: opening it always lands on Manhwa (a rotation or coming back from Home keeps what was showing). Genre and year choices are kept **separately for manhwa and manga**.
 - While a year is set, a series with no known start year is left out and counted ("12 left out: year unknown"), the way minimum chapters already works.
 - Genres shows a list when a genre **or** a year is chosen (before, a genre was required).
 - The year pickers run from this kind's newest start year back to its oldest. Picking From later than To moves To up to it, and the reverse, so the range is never empty by mistake.
@@ -56,7 +56,7 @@ The cost of the chosen way: AniList's "readers of X recommend Y" links are not f
 
 ## Data
 
-- Catalogue: nothing new in the schema. `series.country` already tells the kinds apart; `md_link` and `stats_*` gain Japanese rows. Download size roughly doubles (about 9 MB → an estimated 18 MB); `history.db.gz` grows about twice as fast.
+- Catalogue: nothing new in the schema. `series.country` already tells the kinds apart; `md_link` and `stats_*` gain Japanese rows. Download size goes from about 9 MB to about 15 MB (13.5 MB measured before MangaUpdates had been through the manga); `history.db.gz` grows about twice as fast.
 - Library (`user.db`): unchanged. Manga entries were already possible.
 - Settings on the phone: By Genre's choice gains `fromYear` / `toYear`, stored per kind (manhwa keeps its existing keys).
 - `RecFilter` gains `fromYear` and `toYear`; `RecResult` gains `skippedUnknownYear`.

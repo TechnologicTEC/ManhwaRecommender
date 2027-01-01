@@ -263,7 +263,9 @@ fun RecList(
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
         full("title") {
-            val headerSubtitle = subtitle ?: ready?.result?.let { r ->
+            // Nothing to count when the catalogue has no manga yet: the panel below says why.
+            val noManga = kind == SeriesKind.MANGA && info?.mangaCount == 0
+            val headerSubtitle = subtitle ?: ready?.result?.takeIf { !noManga }?.let { r ->
                 "Top ${r.items.size} of ${thousands(r.poolSize)} ${kind.plural} you haven't read" + r.leftOutNote()
             }
             ScreenHeader(title, subtitle = headerSubtitle, actions = headerActions)

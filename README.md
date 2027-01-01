@@ -77,7 +77,7 @@ The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). Releas
   & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r app\build\outputs\apk\release\app-release.apk
   ```
 
-On first start the app downloads the series catalogue (about 9 MB before manga; roughly double with it, an estimate until the first nightly build with manga; it waits for a connection if there's none). Then import your MangaFire export: **Library → Import MangaFire CSV** (shown while the library is empty) or **Settings → Import from MangaFire**.
+On first start the app downloads the series catalogue (about 15 MB with manga, 9 MB before; it waits for a connection if there's none). Then import your MangaFire export: **Library → Import MangaFire CSV** (shown while the library is empty) or **Settings → Import from MangaFire**.
 
 **Updating:** build again and install the new APK the same way, over the old one. Your library, ratings and settings stay. This only works with the same signing key (below). As a precaution, save a backup first (**Settings → Export library backup**). To update to 2.2.1, install `dist\ManhwaRecommender-2.2.1.apk` over 2.2, 2.1 or any earlier version. 2.2 adds one table to `user.db` (when each series became Tried); nothing already there changes. Backups made before 2.2 restore as before. A 2.2 backup also restores in 2.1: 2.1 ignores the Tried dates and the Not now / Don't suggest again choices, and keeps everything else. (Version 2.0 doesn't know Tried at all, so restoring a 2.1 or 2.2 backup there skips the Tried series as "unreadable".)
 
@@ -131,7 +131,7 @@ A 1–10 rating always counts more than the status. Every series in your library
 
 The chart uses [Vico](https://github.com/patrykandpatrick/vico) (free, open source), the chart library the plan picked.
 
-Where things live on the phone: your library is `user.db`, the only file included in Android's automatic backup to your Google account. The catalogue (`catalog.db`, about 27 MB) is downloaded on first start and then checked each night on Wi-Fi when the battery isn't low; it only downloads when the nightly build changed and its format matches the app, and it is checked against its published checksum before it replaces the old one.
+Where things live on the phone: your library is `user.db`, the only file included in Android's automatic backup to your Google account. The catalogue (`catalog.db`, about 43 MB with manga) is downloaded on first start and then checked each night on Wi-Fi when the battery isn't low; it only downloads when the nightly build changed and its format matches the app, and it is checked against its published checksum before it replaces the old one.
 
 ### Manga
 
@@ -139,7 +139,7 @@ New in 2.3. The catalogue now also holds manga (Japanese series: the 5,000 most 
 
 - **For You** and **Genres** have a **Manhwa | Manga** switch. Manga is its own top 20, worked out the same way and with the same reasons; everything in your library shapes it, manhwa included.
 - A manga in your library gets its numbers and 90-day chart on Series Detail, and **Add** finds manga from any of their titles without going online. Adding a manga was already possible before; it just had no numbers.
-- **Manhwa stays first.** The app opens on Manhwa every time, the manhwa lists are exactly what they were without manga (manga isn't even looked at when they're worked out), the nightly job fetches manhwa first, and Worth another try stays about manhwa.
+- **Manhwa stays first.** The app opens on Manhwa every time you start it, the manhwa lists are exactly what they were without manga (manga isn't even looked at when they're worked out), the nightly job fetches manhwa first, and Worth another try stays about manhwa.
 - If the catalogue on the phone is from before manga was added, the Manga side says so and offers **Refresh data now**.
 
 One thing this gives up: AniList's "readers of X recommend Y" isn't followed from a manhwa to a manga or back. Manhua (Chinese series) is still not recommended.

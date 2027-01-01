@@ -146,6 +146,22 @@ class IdResolverTest {
         }
     }
 
+    @Test fun aTieIsNotSettledWhenAnotherRowOfTheSameFileIsTheManhwa() = runTest {
+        // A first import: the manhwa row has its AniList link, the link-less row with the same title is the manga.
+        for (rows in listOf(
+            listOf(row("The Twin Blade", al = 50), row("The Twin Blade", folder = "Dropped")),
+            listOf(row("The Twin Blade", folder = "Dropped"), row("The Twin Blade", al = 50)),
+        )) {
+            val out = twinResolver("KR", "JP").resolve(rows)
+            val linked = out.single { it.links.al == 50 }
+            val bare = out.single { it.links.al == null }
+            assertEquals(50, assertIs<Resolution.Resolved>(linked.resolution).record.anilistId)
+            val review = assertIs<Resolution.NeedsReview>(bare.resolution)
+            assertEquals(ReviewReason.NO_LINKS, review.reason)
+            assertEquals(setOf(50, 51), review.candidates.mapNotNull { it.anilistId }.toSet())
+        }
+    }
+
     @Test fun aKoreanOneShotIsNotTheManhwa() = runTest {
         val r = twinResolver("KR", "JP", format50 = "ONE_SHOT").resolve(listOf(row("The Twin Blade"))).single()
         assertIs<Resolution.NeedsReview>(r.resolution)

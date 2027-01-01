@@ -96,22 +96,38 @@ class CatalogueBuilder(
         anilist.byPopularity(KR, opts.popularEntries) { log("  $it") }.forEach { records[it.anilistId] = it }
         log("AniList: newest Korean series...")
         anilist.newest(KR, opts.newestEntries) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
-        val wantManga = opts.mangaPopular > 0 || opts.mangaNewest > 0
+        health["anilist"] = true
+        runs += SourceRunEntity(date, "anilist", true, records.size, null, seconds(started))
+
+        var wantManga = opts.mangaPopular > 0 || opts.mangaNewest > 0
         if (wantManga) {
             // After manhwa, and never replacing a record already taken. Comics only: AniList's Japanese "manga"
-            // are full of light novels and one-shots, which are never recommended.
-            log("AniList: most popular manga...")
-            anilist.byPopularity(JP, opts.mangaPopular, comicsOnly = true) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
-            log("AniList: newest manga...")
-            anilist.newest(JP, opts.mangaNewest, comicsOnly = true) { log("  $it") }.forEach { records.putIfAbsent(it.anilistId, it) }
+            // are full of light novels and one-shots, which are never recommended. Unlike the manhwa lists
+            // this part is optional: if it fails, tonight's catalogue is built without manga rather than not
+            // at all (all or nothing, so a half-fetched list never looks like the whole of manga).
+            started = currentTimeMillis()
+            try {
+                log("AniList: most popular manga...")
+                val manga = LinkedHashMap<Int, SeriesRecord>()
+                anilist.byPopularity(JP, opts.mangaPopular, comicsOnly = true) { log("  $it") }.forEach { manga[it.anilistId] = it }
+                log("AniList: newest manga...")
+                anilist.newest(JP, opts.mangaNewest, comicsOnly = true) { log("  $it") }.forEach { manga.putIfAbsent(it.anilistId, it) }
+                manga.values.forEach { records.putIfAbsent(it.anilistId, it) }
+                health["anilist-manga"] = true
+                runs += SourceRunEntity(date, "anilist-manga", true, manga.size, null, seconds(started))
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                wantManga = false
+                health["anilist-manga"] = false; errors["anilist-manga"] = e.message ?: e.toString()
+                runs += SourceRunEntity(date, "anilist-manga", false, 0, errors["anilist-manga"], seconds(started))
+                log("  AniList manga lists failed: ${e.message} (tonight's catalogue has no manga)")
+            }
         }
+        started = currentTimeMillis()
         val missingLibrary = opts.libraryAnilistIds - records.keys
         if (missingLibrary.isNotEmpty()) {
             log("AniList: ${missingLibrary.size} library series not in those lists...")
             anilist.byIds(missingLibrary).forEach { records[it.anilistId] = it }
         }
-        health["anilist"] = true
-        runs += SourceRunEntity(date, "anilist", true, records.size, null, seconds(started))
 
         var mdLinks: List<MdXref> = emptyList()
         var mangaLinks: List<MdXref> = emptyList()

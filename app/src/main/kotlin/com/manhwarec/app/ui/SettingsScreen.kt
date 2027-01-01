@@ -163,7 +163,7 @@ private fun CatalogueCard(info: CatalogInfo?, exists: Boolean, lastCheck: com.ma
         }
         Text(
             if (info == null && exists) "The downloaded catalogue can't be read. Refresh data now replaces it."
-            else if (info == null) "Recommendations need it: manhwa and manga with their genres, ratings and popularity (about 18 MB)."
+            else if (info == null) "Recommendations need it: manhwa and manga with their genres, ratings and popularity (about 15 MB)."
             else "${catalogueCounts(info)} · built ${info.builtAt?.let(CatalogWorker::dateTime) ?: "?"}" +
                 (info.historyDays?.let { " · $it day(s) of history" } ?: ""),
             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,

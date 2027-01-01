@@ -27,10 +27,20 @@ class FakeAniList(private val popular: List<SeriesRecord>, private val newest: L
     override suspend fun byIds(ids: Collection<Int>) = (popular + newest + byId).filter { it.anilistId in ids }.distinctBy { it.anilistId }
     override suspend fun byMalIds(malIds: Collection<Int>) = (popular + newest + byId).filter { it.idMal in malIds }
     override suspend fun search(query: String, limit: Int) = (popular + newest + byId).filter { it.displayTitle.contains(query, true) }
-    override suspend fun byPopularity(country: String, maxEntries: Int, comicsOnly: Boolean, progress: (Int) -> Unit) =
-        if (maxEntries <= 0) emptyList() else popular.filter { it.country == country && (!comicsOnly || it.format == "MANGA") }
-    override suspend fun newest(country: String, maxEntries: Int, comicsOnly: Boolean, progress: (Int) -> Unit) =
-        if (maxEntries <= 0) emptyList() else newest.filter { it.country == country && (!comicsOnly || it.format == "MANGA") }
+    /** The list requests in the order they were made, e.g. "popular KR". */
+    val calls = mutableListOf<String>()
+    /** Countries whose list requests fail. */
+    var failing: Set<String> = emptySet()
+    override suspend fun byPopularity(country: String, maxEntries: Int, comicsOnly: Boolean, progress: (Int) -> Unit): List<SeriesRecord> {
+        calls += "popular $country"
+        check(country !in failing) { "AniList is down for $country" }
+        return if (maxEntries <= 0) emptyList() else popular.filter { it.country == country && (!comicsOnly || it.format == "MANGA") }
+    }
+    override suspend fun newest(country: String, maxEntries: Int, comicsOnly: Boolean, progress: (Int) -> Unit): List<SeriesRecord> {
+        calls += "newest $country"
+        check(country !in failing) { "AniList is down for $country" }
+        return if (maxEntries <= 0) emptyList() else newest.filter { it.country == country && (!comicsOnly || it.format == "MANGA") }
+    }
 }
 
 class CatalogueBuilderTest {
@@ -110,6 +120,7 @@ class CatalogueBuilderTest {
         }
         val report = CatalogueBuilder(anilist, links, listOf(mdStats()), db).build()
 
+        assertEquals(listOf("popular KR", "newest KR", "popular JP", "newest JP"), anilist.calls)
         assertEquals(4, report.seriesCount)
         assertEquals(2, report.koreanCount)
         assertEquals(2, report.mangaCount)
@@ -120,6 +131,39 @@ class CatalogueBuilderTest {
         assertEquals(500, loaded.series.getValue(20).stats?.mdFollows)
         assertEquals(setOf(1), loaded.md.alByMu.getValue(111L))
         assertEquals(2, db.catalog().mdLinks().size)
+    }
+
+    @Test fun failingMangaListsStillBuildTheManhwaCatalogue() = runTest {
+        val anilist = FakeAniList(listOf(rec(1, "Manhwa A"), rec(20, "Manga A", country = "JP")), emptyList()).apply { failing = setOf("JP") }
+        val crawled = mutableListOf<String>()
+        val links = object : MdLinkSource {
+            override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit): List<MdXref> {
+                crawled += language
+                return if (language == "ko") listOf(MdXref("k1", 1, null, 111L, "Manhwa A", "")) else emptyList()
+            }
+        }
+        val report = CatalogueBuilder(anilist, links, emptyList(), db).build()
+        assertTrue(report.sourceHealth.getValue("anilist"))
+        assertFalse(report.sourceHealth.getValue("anilist-manga"))
+        assertEquals(setOf(1), db.load().series.keys)
+        assertEquals(0, report.mangaCount)
+        // No manga tonight, so nothing Japanese is crawled either.
+        assertEquals(listOf("ko"), crawled)
+        assertEquals(111L, db.load().series.getValue(1).muSeriesId)
+    }
+
+    @Test fun aFailingManhwaListStillStopsTheBuild() = runTest {
+        val anilist = FakeAniList(listOf(rec(1, "Manhwa A")), emptyList()).apply { failing = setOf("KR") }
+        var failed = false
+        try { CatalogueBuilder(anilist, null, emptyList(), db).build() } catch (e: IllegalStateException) { failed = true }
+        assertTrue(failed)
+    }
+
+    @Test fun aManhwaRecordIsNeverReplacedByAMangaOne() = runTest {
+        // AniList would never list one ID under two countries; if it did, the manhwa record is the one kept.
+        val anilist = FakeAniList(listOf(rec(1, "Manhwa A"), rec(1, "Manga with the same ID", country = "JP")), emptyList())
+        CatalogueBuilder(anilist, null, emptyList(), db).build()
+        assertEquals("KR", db.load().series.getValue(1).record.country)
     }
 
     @Test fun japaneseNovelsAreLeftOutButKoreanOnesStayAsBefore() = runTest {

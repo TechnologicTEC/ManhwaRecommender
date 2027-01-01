@@ -73,19 +73,19 @@ fun CatalogueMissing() {
     when (work.firstOrNull()?.state) {
         WorkInfo.State.RUNNING -> StatusPanel(
             "Downloading the series catalogue",
-            "About 18 MB, once; after that only when the nightly update changes it. Recommendations appear here as soon as it's in.",
+            "About 15 MB, once; after that only when the nightly update changes it. Recommendations appear here as soon as it's in.",
             waiting = true,
         )
         WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> StatusPanel(
             "Waiting for an internet connection",
-            "The series catalogue (about 18 MB) downloads as soon as the phone is online. Recommendations appear here then.",
+            "The series catalogue (about 15 MB) downloads as soon as the phone is online. Recommendations appear here then.",
             action = "Open internet settings", onAction = { openInternetSettings(context) },
         )
         else -> {
             val failed = lastCheck?.takeIf { !it.ok }
             StatusPanel(
                 if (failed != null) "Couldn't download the series catalogue" else "The series catalogue isn't downloaded yet",
-                failed?.message ?: "Recommendations need it: manhwa and manga with their genres, ratings and popularity (about 18 MB).",
+                failed?.message ?: "Recommendations need it: manhwa and manga with their genres, ratings and popularity (about 15 MB).",
                 action = if (failed != null) "Try again" else "Download now",
                 onAction = { CatalogScheduler.refreshNow(context) },
             )
@@ -116,7 +116,7 @@ fun sourceName(id: String): String = sourceNames[id] ?: id
 
 private val sourceNames = mapOf(
     "anilist" to "AniList", "mangaupdates" to "MangaUpdates", "mangadex" to "MangaDex", "mangadex-links" to "MangaDex's cross-site links",
-    "mangadex-links-manga" to "MangaDex's cross-site links for manga",
+    "mangadex-links-manga" to "MangaDex's cross-site links for manga", "anilist-manga" to "AniList's manga lists",
 )
 
 /** "5,912 manhwa · 5,804 manga" (just the manhwa for a catalogue from before manga was added). */

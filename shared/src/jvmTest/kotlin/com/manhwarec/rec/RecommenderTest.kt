@@ -117,6 +117,12 @@ class RecommenderTest {
 
     @Test fun yearRangeCoversWhatCanBeSuggested() {
         assertEquals(2015..2024, dated.yearRange())
+        // Series that can never be suggested don't stretch the range: adult, a novel, another country.
+        val outliers = listOf(
+            s(34, "Old Adult", listOf("Action"), adult = true, year = 1990), s(35, "Old Novel", listOf("Action"), format = "NOVEL", year = 1985),
+            s(36, "Old Manga", listOf("Action"), country = "JP", year = 1970),
+        )
+        assertEquals(2015..2024, Recommender(listOf(y2015, y2020, y2024, yNone) + outliers).yearRange())
         assertEquals(null, rec.yearRange())
     }
 

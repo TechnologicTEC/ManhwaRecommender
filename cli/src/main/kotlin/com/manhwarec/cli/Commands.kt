@@ -207,7 +207,8 @@ class RecommendCmd : MrCommand("recommend", "Your top recommendations, overall o
 
         val heading = if (chosen.isEmpty()) "Top ${result.items.size} for you" else
             "Top ${result.items.size} in ${chosen.joinToString(if (any) " or " else " + ")}"
-        val years = yearsText(fromYear, toYear)?.let { ", $it" }.orEmpty()
+        // A plain hyphen: many terminals (Windows' in particular) can't show the en dash the app uses.
+        val years = yearsText(fromYear, toYear)?.let { ", ${it.replace('–', '-')}" }.orEmpty()
         echo("$heading$years  (from ${result.poolSize} ${kind.plural} you haven't read)")
         if (result.poolSize == 0 && manga && catalog.series.values.none { it.record.country == kind.country }) {
             echo("This catalogue holds no manga yet. Run: mr sync  (or mr fetch)")
@@ -328,7 +329,7 @@ class RetryCmd : MrCommand("retry", "Worth another try: Tried series with a good
             )
             echo(when {
                 tried == 0 -> "No Tried series in your library. Mark one Tried (mr review, or in the app) and it can come back here."
-                result.triedInCatalogue == 0 -> "None of your $tried Tried series are in the catalogue, so none can be judged."
+                result.triedInCatalogue == 0 -> "None of your $tried Tried series are manhwa in the catalogue, so none can be judged (Worth another try covers manhwa only)."
                 notes.isNotEmpty() -> "Nothing to show right now. " + notes.joinToString(" ")
                 else -> "Nothing yet: none of your ${result.triedInCatalogue} Tried series is highly rated, rising, " +
                     "very close to a favourite or has 20+ new chapters."
