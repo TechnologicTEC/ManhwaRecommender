@@ -48,7 +48,7 @@ Recommender weights can be overridden in `data/local/rec-config.json` (same fiel
 3. Adds today's snapshot. If a source fails, its last good numbers are carried forward (and marked as old) instead of being zeroed. From the history it computes each series' popularity and follows change over 7 and 30 days and the last 90 daily values for charts.
 4. Uploads `history.db.gz` (plus a dated copy once a week, the last 8 kept) and publishes `catalog.db.gz` and `catalog-meta.json` on the [`catalog-latest`](../../releases/tag/catalog-latest) release.
 
-The run fails (and GitHub emails you) only if AniList fails or the history can't be read; other sources failing show as warnings on the run page. A run took roughly 30–90 minutes with manhwa alone; with manga it will be longer (not measured yet: the first nightly runs with manga will show), and the first one is the longest. GitHub Actions is free for public repositories, so this costs nothing.
+The run fails (and GitHub emails you) only if AniList fails or the history can't be read; other sources failing show as warnings on the run page. A run took roughly 30–90 minutes with manhwa alone. The first run with manga (about 6,000 of them) took 1 hour 47 minutes; later ones should be shorter, since the first is the longest. GitHub Actions is free for public repositories, so this costs nothing.
 
 7-day changes appear after about 5 nightly runs and 30-day changes after about 25 (they need a reading from roughly that long ago). Until then the recommender's momentum uses AniList's "trending" number and MangaUpdates' monthly chart, as before.
 
@@ -66,7 +66,7 @@ The app is a signed APK file you install yourself ("sideloading"); it isn't on t
 .\gradlew.bat :app:assembleRelease
 ```
 
-The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). Releases are also copied to `dist\` (`ManhwaRecommender-1.0.apk` … `ManhwaRecommender-2.2.1.apk`). Both folders are git-ignored.
+The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). Releases are also copied to `dist\` (`ManhwaRecommender-1.0.apk` … `ManhwaRecommender-2.3.apk`). Both folders are git-ignored.
 
 **Install it, either way:**
 
@@ -77,9 +77,9 @@ The file is `app\build\outputs\apk\release\app-release.apk` (about 7 MB). Releas
   & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r app\build\outputs\apk\release\app-release.apk
   ```
 
-On first start the app downloads the series catalogue (about 15 MB with manga, 9 MB before; it waits for a connection if there's none). Then import your MangaFire export: **Library → Import MangaFire CSV** (shown while the library is empty) or **Settings → Import from MangaFire**.
+On first start the app downloads the series catalogue (about 19 MB with manga, 9 MB before; it waits for a connection if there's none). Then import your MangaFire export: **Library → Import MangaFire CSV** (shown while the library is empty) or **Settings → Import from MangaFire**.
 
-**Updating:** build again and install the new APK the same way, over the old one. Your library, ratings and settings stay. This only works with the same signing key (below). As a precaution, save a backup first (**Settings → Export library backup**). To update to 2.2.1, install `dist\ManhwaRecommender-2.2.1.apk` over 2.2, 2.1 or any earlier version. 2.2 adds one table to `user.db` (when each series became Tried); nothing already there changes. Backups made before 2.2 restore as before. A 2.2 backup also restores in 2.1: 2.1 ignores the Tried dates and the Not now / Don't suggest again choices, and keeps everything else. (Version 2.0 doesn't know Tried at all, so restoring a 2.1 or 2.2 backup there skips the Tried series as "unreadable".)
+**Updating:** build again and install the new APK the same way, over the old one. Your library, ratings and settings stay. This only works with the same signing key (below). As a precaution, save a backup first (**Settings → Export library backup**). To update to 2.3, install `dist\ManhwaRecommender-2.3.apk` over 2.2.1 or any earlier version; the Manga tab fills in after the next catalogue download (**Settings → Refresh data now**). 2.2 adds one table to `user.db` (when each series became Tried); nothing already there changes. Backups made before 2.2 restore as before. A 2.2 backup also restores in 2.1: 2.1 ignores the Tried dates and the Not now / Don't suggest again choices, and keeps everything else. (Version 2.0 doesn't know Tried at all, so restoring a 2.1 or 2.2 backup there skips the Tried series as "unreadable".)
 
 **If you installed a test (debug) build before:** a release build can't be installed over it, because they're signed with different keys. In the old app, **Settings → Export library**, then uninstall it, install the release APK and **Settings → Restore a backup**.
 
