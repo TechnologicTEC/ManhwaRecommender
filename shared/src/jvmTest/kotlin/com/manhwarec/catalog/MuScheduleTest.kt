@@ -55,4 +55,13 @@ class MuScheduleTest {
         assertEquals(1, plan.firstTime.size)
         assertEquals(1, plan.dropped)
     }
+
+    @Test fun aSmallerBudgetLeavesTheRestForLater() {
+        val cands = (1..5).map { c(it, status = "RELEASING") }
+        val plan = MuSchedule.plan(cands, today, MuScheduleOptions(topN = 0), budget = 2)
+        assertEquals(2, plan.all.size)
+        assertEquals(3, plan.dropped)
+        // Nothing left at all (manhwa used the whole night): an empty plan, not an error.
+        assertTrue(MuSchedule.plan(cands, today, MuScheduleOptions(topN = 0), budget = -4).all.isEmpty())
+    }
 }

@@ -65,7 +65,7 @@ class AppContext(
     suspend fun mdIndex(catalog: LoadedCatalog): MdIndex {
         if (!catalog.md.isEmpty) return catalog.md
         say("No catalogue yet; fetching MangaDex cross-links for ID checks...")
-        val links = mangaDex.crawlKorean { n, _ -> if (n % 2000 == 0) say("  $n entries") }
+        val links = mangaDex.crawl("ko") { n, _ -> if (n % 2000 == 0) say("  $n entries") }
         return MdIndex(links.map { MdLinkEntity(it.uuid, it.anilistId, it.malId, it.muSeriesId, it.title) })
     }
 

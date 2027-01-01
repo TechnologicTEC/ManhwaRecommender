@@ -63,17 +63,18 @@ class ImportManager(private val graph: AppGraph) {
             val dao = c.catalog()
             val titles = dao.titles().groupBy({ it.anilistId }, { it.title })
             val index = dao.heads().associate { h -> SeriesKey.anilist(h.anilistId) to listOf(h.displayTitle) + titles[h.anilistId].orEmpty() }
-            index to dao.mdLinks()
+            Triple(index, dao.mdLinks(), dao.comicCountries().associate { it.anilistId to it.country })
         }
         val catalogueTitles = fromCatalogue?.first.orEmpty().mapValues { (k, v) -> v + libTitles[k].orEmpty() }
         val links = fromCatalogue?.second?.takeIf { it.isNotEmpty() } ?: run {
             log("No catalogue yet; fetching MangaDex cross-links to check IDs...")
-            graph.mangaDex.crawlKorean { n, _ -> if (n % 2000 == 0) log("  $n MangaDex entries") }
+            graph.mangaDex.crawl("ko") { n, _ -> if (n % 2000 == 0) log("  $n MangaDex entries") }
                 .map { MdLinkEntity(it.uuid, it.anilistId, it.malId, it.muSeriesId, it.title) }
         }
         val resolver = IdResolver(
             graph.anilist, { graph.mangaUpdates.series(it) }, MdIndex(links), TitleIndex(libTitles + catalogueTitles),
             db.manualChoices(), log = ::log, muSearch = { graph.mangaUpdates.search(it) },
+            countries = fromCatalogue?.third.orEmpty(), inLibrary = libTitles.keys.mapNotNull(SeriesKey::anilistIdOf).toSet(),
         )
         return ImportService(db, ::log).import(rows, fileName, sha256(text), resolver)
     }

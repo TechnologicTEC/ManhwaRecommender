@@ -2,11 +2,12 @@
 #
 # Public series data only: this job never sees a library. It
 #   1. downloads yesterday's history.db (daily snapshots) from the `history` release,
-#   2. runs `mr refresh`: AniList + MangaDex + MangaUpdates -> today's snapshot -> 7/30-day changes
+#   2. runs `mr refresh`: AniList + MangaDex + MangaUpdates (manhwa first, then manga) -> today's snapshot -> 7/30-day changes
 #      and 90-day trends -> a fresh catalog.db,
 #   3. uploads history.db (plus one dated copy per week) and publishes catalog.db.gz with
 #      catalog-meta.json on the `catalog-latest` release, which `mr sync` and the phone download.
-# It fails only if AniList fails (or history can't be read); other sources falling over are shown as
+# It fails only if AniList's manhwa lists fail (or history can't be read); other sources falling over,
+# the manga lists included (that night's catalogue then has no manga), are shown as
 # warnings and their last good numbers are carried forward.
 
 name: Nightly catalogue

@@ -106,6 +106,85 @@ class IdResolverTest {
         assertEquals(ReviewReason.NO_LINKS, assertIs<Resolution.NeedsReview>(r.resolution).reason)
     }
 
+    // --- manhwa first on a tie ---
+
+    private fun twin(id: Int, country: String?, format: String = "MANGA") =
+        SeriesRecord(anilistId = id, titles = SeriesTitles(english = "The Twin Blade"), country = country, format = format)
+    private val twinTitles = mapOf("al:51" to listOf("The Twin Blade"), "al:50" to listOf("The Twin Blade"))
+    /** Series 50 and 51 share a title; [c50]/[c51] are their countries as AniList reports them. */
+    private fun twinResolver(
+        c50: String?, c51: String?, titles: Map<String, List<String>> = twinTitles, countries: Map<Int, String> = emptyMap(),
+        inLibrary: Set<Int> = emptySet(), format50: String = "MANGA",
+    ) = IdResolver(
+        FakeAniList(emptyList(), emptyList(), listOf(twin(50, c50, format50), twin(51, c51))), { null }, MdIndex(emptyList()), TitleIndex(titles),
+        countries = countries, inLibrary = inLibrary,
+    )
+
+    @Test fun aManhwaWinsAnExactTieWithAManga() = runTest {
+        val res = assertIs<Resolution.Resolved>(twinResolver("KR", "JP").resolve(listOf(row("The Twin Blade"))).single().resolution)
+        assertEquals(50, res.record.anilistId)
+        assertEquals(ResolvedVia.FUZZY, res.via)
+    }
+
+    @Test fun theCatalogueCountryIsUsedWhenAniListGaveNone() = runTest {
+        val res = twinResolver(null, null, countries = mapOf(50 to "KR", 51 to "JP")).resolve(listOf(row("The Twin Blade"))).single().resolution
+        assertEquals(50, assertIs<Resolution.Resolved>(res).record.anilistId)
+    }
+
+    @Test fun aTieIsStillAQuestionWhenACountryIsUnknownOrNeitherOrBothAreManhwa() = runTest {
+        for ((c50, c51) in listOf("KR" to null, "KR" to "KR", "JP" to "JP", "JP" to "CN", null to null)) {
+            val r = twinResolver(c50, c51).resolve(listOf(row("The Twin Blade"))).single()
+            assertEquals(ReviewReason.NO_LINKS, assertIs<Resolution.NeedsReview>(r.resolution).reason, "countries $c50 / $c51")
+        }
+    }
+
+    @Test fun aTieIsNotSettledWhenOneOfTheTwoIsAlreadyInTheLibrary() = runTest {
+        // The row may well be the manga you already have: ask.
+        for (owned in listOf(setOf(51), setOf(50))) {
+            val r = twinResolver("KR", "JP", inLibrary = owned).resolve(listOf(row("The Twin Blade"))).single()
+            assertIs<Resolution.NeedsReview>(r.resolution, "in library: $owned")
+        }
+    }
+
+    @Test fun aTieIsNotSettledWhenAnotherRowOfTheSameFileIsTheManhwa() = runTest {
+        // A first import: the manhwa row has its AniList link, the link-less row with the same title is the manga.
+        for (rows in listOf(
+            listOf(row("The Twin Blade", al = 50), row("The Twin Blade", folder = "Dropped")),
+            listOf(row("The Twin Blade", folder = "Dropped"), row("The Twin Blade", al = 50)),
+        )) {
+            val out = twinResolver("KR", "JP").resolve(rows)
+            val linked = out.single { it.links.al == 50 }
+            val bare = out.single { it.links.al == null }
+            assertEquals(50, assertIs<Resolution.Resolved>(linked.resolution).record.anilistId)
+            val review = assertIs<Resolution.NeedsReview>(bare.resolution)
+            assertEquals(ReviewReason.NO_LINKS, review.reason)
+            assertEquals(setOf(50, 51), review.candidates.mapNotNull { it.anilistId }.toSet())
+        }
+    }
+
+    @Test fun aKoreanOneShotIsNotTheManhwa() = runTest {
+        val r = twinResolver("KR", "JP", format50 = "ONE_SHOT").resolve(listOf(row("The Twin Blade"))).single()
+        assertIs<Resolution.NeedsReview>(r.resolution)
+    }
+
+    @Test fun aRowWithALinkNeverGetsTheTieBreak() = runTest {
+        // A MangaUpdates link that neither site pairing can place: the title alone must not decide.
+        val r = twinResolver("KR", "JP").resolve(listOf(row("The Twin Blade", muSlug = "zzz"))).single()
+        assertIs<Resolution.NeedsReview>(r.resolution)
+    }
+
+    @Test fun aManhwaThatOnlyComesCloseDoesNotBeatABetterMangaMatch() = runTest {
+        // The manga is the exact title; the manhwa is one letter off, too close to call: ask, as before.
+        val long = "The Legendary Twin Blade Master"
+        val titles = mapOf("al:51" to listOf(long), "al:50" to listOf(long + "s"))
+        val r = twinResolver("KR", "JP", titles).resolve(listOf(row(long))).single()
+        assertEquals(ReviewReason.NO_LINKS, assertIs<Resolution.NeedsReview>(r.resolution).reason)
+        // And a manga that is clearly the better match is simply the match.
+        val clear = mapOf("al:51" to listOf("The Twin Blade"), "al:50" to listOf("The Twin Blades"))
+        val res = twinResolver("KR", "JP", clear).resolve(listOf(row("The Twin Blade"))).single().resolution
+        assertEquals(51, assertIs<Resolution.Resolved>(res).record.anilistId)
+    }
+
     @Test fun unknownStatusGoesToReview() = runTest {
         val r = resolver().resolve(listOf(row("Alpha Knight", folder = "Favourite", al = 1))).single()
         val review = assertIs<Resolution.NeedsReview>(r.resolution)

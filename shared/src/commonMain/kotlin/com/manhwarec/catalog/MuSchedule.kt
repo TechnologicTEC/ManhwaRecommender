@@ -20,7 +20,7 @@ data class MuScheduleOptions(
     /** Everything else is refreshed once in this many days. */
     val rotationDays: Int = 7,
     /** Safety cap on requests per run (~1 per second). Lowest-priority lookups are dropped first. */
-    val maxPerRun: Int = 4000,
+    val maxPerRun: Int = 6000,
 )
 
 /** Which series get a MangaUpdates lookup today, by tier (in priority order). */
@@ -45,7 +45,13 @@ data class MuPlan(
  * evenly by ID so each night does about the same amount of work.
  */
 object MuSchedule {
-    fun plan(candidates: List<MuCandidate>, today: Int, opts: MuScheduleOptions = MuScheduleOptions()): MuPlan {
+    /**
+     * [budget] is how many requests this plan may use (default: the whole [MuScheduleOptions.maxPerRun]).
+     * The nightly job plans manhwa first and gives manga what's left.
+     */
+    fun plan(
+        candidates: List<MuCandidate>, today: Int, opts: MuScheduleOptions = MuScheduleOptions(), budget: Int = opts.maxPerRun,
+    ): MuPlan {
         val byPop = candidates.sortedWith(compareByDescending<MuCandidate> { it.popularity }.thenBy { it.anilistId })
         val top = byPop.take(opts.topN).map { it.anilistId }.toSet()
         val taken = HashSet<Int>()
@@ -60,8 +66,8 @@ object MuSchedule {
         val overdue = candidates.filter { it.anilistId !in taken && it.lastObservedDay != null && today - it.lastObservedDay > opts.rotationDays }
             .sortedBy { it.lastObservedDay }.map { it.anilistId }
 
-        var budget = opts.maxPerRun
-        fun cap(ids: List<Int>): List<Int> = ids.take(budget.coerceAtLeast(0)).also { budget -= it.size }
+        var left = budget
+        fun cap(ids: List<Int>): List<Int> = ids.take(left.coerceAtLeast(0)).also { left -= it.size }
         val total = daily.size + firstTime.size + rotation.size + overdue.size
         val plan = MuPlan(cap(daily), cap(firstTime), cap(rotation), cap(overdue), 0)
         return plan.copy(dropped = total - plan.all.size)

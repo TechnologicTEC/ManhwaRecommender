@@ -1,7 +1,14 @@
 package com.manhwarec.matching
 
-/** Every stored title of every known series, for fuzzy lookups and in-app search. */
-class TitleIndex(entries: Map<String, List<String>>) {
+/**
+ * Every stored title of every known series, for fuzzy lookups and in-app search.
+ *
+ * [first] are the series that win a tie (manhwa, in the app): where two series match equally well,
+ * one of these is listed before one that isn't. It never changes a score.
+ */
+class TitleIndex(entries: Map<String, List<String>>, private val first: Set<String> = emptySet()) {
+    private fun later(key: String): Int = if (first.isEmpty() || key in first) 0 else 1
+
     private val display: Map<String, String> = entries.mapValues { it.value.firstOrNull().orEmpty() }
     private val normalized: Map<String, List<String>> =
         entries.mapValues { (_, titles) -> titles.map(::normalizeTitle).filter { it.isNotEmpty() }.distinct() }
@@ -17,7 +24,7 @@ class TitleIndex(entries: Map<String, List<String>>) {
         return normalized.asSequence()
             .map { (key, titles) -> key to (nq.maxOf { q -> titles.maxOfOrNull { normalizedSimilarity(q, it) } ?: 0.0 }) }
             .filter { it.second >= minScore }
-            .sortedByDescending { it.second }
+            .sortedWith(compareByDescending<Pair<String, Double>> { it.second }.thenBy { later(it.first) })
             .take(limit)
             .map { (key, _) -> MatchCandidate(key, raw.getValue(key)) }
             .toList()
@@ -42,13 +49,14 @@ class TitleIndex(entries: Map<String, List<String>>) {
     fun search(query: String, limit: Int = 20): List<String> {
         val q = normalizeTitle(query)
         if (q.isEmpty()) return emptyList()
-        val contains = normalized.filter { (_, ts) -> ts.any { q in it } }.keys.sortedBy { display[it]?.length ?: 0 }
+        val contains = normalized.filter { (_, ts) -> ts.any { q in it } }.keys
+            .sortedWith(compareBy<String> { display[it]?.length ?: 0 }.thenBy(::later))
         if (contains.size >= limit) return contains.take(limit)
         val pool = q.split(' ').filter { it.length >= 2 }.flatMap { byWordStart[it.take(3)].orEmpty() }.toSet() - contains.toSet()
         val fuzzy = pool.asSequence()
             .map { key -> key to (normalized.getValue(key).maxOfOrNull { normalizedSimilarity(q, it) } ?: 0.0) }
             .filter { it.second >= 0.75 }
-            .sortedByDescending { it.second }
+            .sortedWith(compareByDescending<Pair<String, Double>> { it.second }.thenBy { later(it.first) })
             .map { it.first }
             .toList()
         return (contains + fuzzy).take(limit)

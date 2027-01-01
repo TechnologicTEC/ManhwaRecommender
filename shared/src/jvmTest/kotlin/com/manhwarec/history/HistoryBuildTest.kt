@@ -76,7 +76,7 @@ class HistoryBuildTest {
     @AfterTest fun close() { catalog.close(); history.close(); catalogFile.delete(); historyFile.delete() }
 
     private val links = object : MdLinkSource {
-        override suspend fun crawlKorean(progress: (Int, Int?) -> Unit) =
+        override suspend fun crawl(language: String, progress: (Int, Int?) -> Unit) = if (language != "ko") emptyList() else
             listOf(MdXref("u1", 1, null, 101L, "A", ""), MdXref("u2", 2, null, 102L, "B", ""))
     }
 

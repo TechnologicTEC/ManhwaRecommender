@@ -9,6 +9,7 @@ import com.manhwarec.catalog.catalogJson
 import com.manhwarec.catalog.loadForRecommendations
 import com.manhwarec.catalog.seriesDetail
 import com.manhwarec.library.LibraryRow
+import com.manhwarec.model.SeriesKind
 import com.manhwarec.model.SeriesRecord
 import com.manhwarec.rec.GenreShare
 import com.manhwarec.rec.RecConfig
@@ -85,8 +86,13 @@ class RecEngine(private val graph: AppGraph) {
     /** What a result was computed from; a different library, exclusion list or catalogue means recompute. */
     private data class Inputs(val rows: List<LibraryRow>?, val excluded: Set<Int>?, val version: Int, val cfg: RecConfig)
 
-    private val results = ConcurrentHashMap<RecFilter, Pair<Inputs, RecUi>>()
-    private var genres: Pair<Inputs, List<GenreShare>>? = null
+    /** Which list: manhwa or manga, and its filter. */
+    private data class ListKey(val kind: SeriesKind, val filter: RecFilter)
+
+    private val results = ConcurrentHashMap<ListKey, Pair<Inputs, RecUi>>()
+    private val genres = ConcurrentHashMap<SeriesKind, Pair<Inputs, List<GenreShare>>>()
+    /** Keyed by catalogue version and settings: the range covers only what can be suggested (adult, formats). */
+    private val years = ConcurrentHashMap<SeriesKind, Pair<Pair<Int, RecConfig>, IntRange?>>()
     private val reasons = ConcurrentHashMap<Int, List<String>>()
 
     private fun inputs() = Inputs(graph.library.rows.value, graph.library.excluded.value, graph.catalog.version.value, graph.weights.current.value.config)
@@ -127,29 +133,39 @@ class RecEngine(private val graph: AppGraph) {
     }
 
     /** The last list for this filter, even if it's about to be recomputed, so a screen never starts blank. */
-    fun cached(filter: RecFilter): RecUi? = results[filter]?.second
+    fun cached(filter: RecFilter, kind: SeriesKind = SeriesKind.MANHWA): RecUi? = results[ListKey(kind, filter)]?.second
 
     /** Why a series was recommended in the most recent list that held it. */
     fun reasonsFor(anilistId: Int): List<String>? = reasons[anilistId]
 
-    suspend fun recommend(filter: RecFilter, limit: Int = 20): RecUi {
-        results[filter]?.let { (i, ui) -> if (i == inputs()) return ui }
+    suspend fun recommend(filter: RecFilter, kind: SeriesKind = SeriesKind.MANHWA, limit: Int = 20): RecUi {
+        val key = ListKey(kind, filter)
+        results[key]?.let { (i, ui) -> if (i == inputs()) return ui }
         // One list at a time: a second request for the same list (start-up and the screen) waits and reuses it.
-        return scoreLock.withLock { computeLocked(filter, limit) }
+        return scoreLock.withLock { computeLocked(key, limit) }
     }
 
-    private suspend fun computeLocked(filter: RecFilter, limit: Int): RecUi {
+    /** The manga recommender is only built when manga is first asked for; say so while it is. */
+    private suspend fun recommenderFor(s: RecSession, kind: SeriesKind) {
+        if (s.isBuilt(kind)) return
+        _stage.value = RecStage.BUILDING
+        try { withContext(Dispatchers.Default) { s.recommender(kind) } } finally { _stage.compareAndSet(RecStage.BUILDING, null) }
+    }
+
+    private suspend fun computeLocked(key: ListKey, limit: Int): RecUi {
+        val (kind, filter) = key
         val inputs = inputs()
-        results[filter]?.let { (i, ui) -> if (i == inputs) return ui }
+        results[key]?.let { (i, ui) -> if (i == inputs) return ui }
         val s = try { session() } catch (e: CancellationException) { throw e } catch (e: Exception) {
             Log.w(AppGraph.TAG, "Catalogue unreadable", e)
             return RecUi.Broken
         } ?: return RecUi.NoCatalogue
         val ui = try {
+            recommenderFor(s, kind)
             val t0 = System.currentTimeMillis()
             _stage.value = RecStage.SCORING
             val result = try {
-                withContext(Dispatchers.Default) { s.recommend(graph.userDb, filter, limit) }
+                withContext(Dispatchers.Default) { s.recommend(graph.userDb, filter, limit, kind) }
             } finally { _stage.compareAndSet(RecStage.SCORING, null) }
             Log.i(AppGraph.TAG, "Scored ${result.poolSize} series in ${System.currentTimeMillis() - t0} ms")
             RecUi.Ready(result, libraryEmpty = inputs.rows.isNullOrEmpty())
@@ -157,20 +173,41 @@ class RecEngine(private val graph: AppGraph) {
             Log.w(AppGraph.TAG, "Recommendations failed", e)
             return RecUi.Failed(e.message ?: e.toString())
         }
-        if (results.size > 12) results.clear()
-        results[filter] = inputs to ui
+        // By Genre makes a new list per genre and year choice. Trim those, never For You's own lists, which
+        // would otherwise be recomputed (with the loading steps) after a few minutes of trying years.
+        if (results.size > 24) results.keys.removeAll { it.filter.genres.isNotEmpty() || it.filter.fromYear != null || it.filter.toYear != null }
+        if (results.size > 48) results.clear()
+        results[key] = inputs to ui
         ui.result.items.forEach { reasons[it.series.anilistId] = it.reasons }
         return ui
     }
 
     /** Main genres, most of your history first. Null without a catalogue. */
-    suspend fun genreOrder(): List<GenreShare>? {
+    suspend fun genreOrder(kind: SeriesKind = SeriesKind.MANHWA): List<GenreShare>? {
         val inputs = inputs()
-        genres?.let { (i, g) -> if (i == inputs) return g }
+        genres[kind]?.let { (i, g) -> if (i == inputs) return g }
         val s = try { session() } catch (e: CancellationException) { throw e } catch (e: Exception) { null } ?: return null
-        val g = withContext(Dispatchers.Default) { s.genreOrder(graph.userDb) }
-        genres = inputs to g
+        val g = try {
+            recommenderFor(s, kind)
+            withContext(Dispatchers.Default) { s.genreOrder(graph.userDb, kind) }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            Log.w(AppGraph.TAG, "Genres failed", e); return null
+        }
+        genres[kind] = inputs to g
         return g
+    }
+
+    /** First and last year a series of that kind came out, for By Genre's year pickers. Null when unknown. */
+    suspend fun yearRange(kind: SeriesKind = SeriesKind.MANHWA): IntRange? {
+        val version = graph.catalog.version.value to graph.weights.current.value.config
+        years[kind]?.let { (v, r) -> if (v == version) return r }
+        val s = try { session() } catch (e: CancellationException) { throw e } catch (e: Exception) { null } ?: return null
+        val r = try {
+            recommenderFor(s, kind)
+            withContext(Dispatchers.Default) { s.yearRange(kind) }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { return null }
+        years[kind] = version to r
+        return r
     }
 
     /** One series with its numbers and charts, straight from the file. Null when the catalogue doesn't have it. */

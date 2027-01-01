@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.manhwarec.app.data.RetryUi
 import com.manhwarec.app.graph
+import com.manhwarec.model.SeriesKind
 import com.manhwarec.rec.SeriesStatusFilter
 
 /** Your top 20 overall: the #1 pick as a big cover card, then a 2-column grid, each with why. */
@@ -33,19 +34,24 @@ fun ForYouScreen(onOpen: (Int) -> Unit, onImport: () -> Unit, onRetry: () -> Uni
     val ready = retry as? RetryUi.Ready
     val filter by graph.prefs.recFilter.collectAsStateWithLifecycle()
     val setFilter = { status: SeriesStatusFilter?, min: Int? -> graph.prefs.setRecFilter(status, min) }
+    val kind by graph.prefs.kind.collectAsStateWithLifecycle()
     Scaffold(snackbarHost = { AppSnackbarHost(snackbar) }, contentWindowInsets = WindowInsets.statusBars) { padding ->
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
             RecList(
-                filter, snackbar, onOpen, title = "For You", layout = RecLayout.HERO_GRID, onImport = onImport,
+                filter, snackbar, onOpen, title = "For You", layout = RecLayout.HERO_GRID, kind = kind, onImport = onImport,
                 headerActions = { FilterMenuButton(filter, setFilter) },
                 footer = {
-                    retrySection(
+                    // Worth another try is about manhwa; it stays off the manga list.
+                    if (kind == SeriesKind.MANHWA) retrySection(
                         ready?.result?.let { r -> r.copy(items = r.items.filter { it.series.anilistId !in retryHidden }) }, ready?.now ?: 0L,
                         onSeeAll = onRetry, onOpen = { onOpen(it.series.anilistId) }, onRead = actions::read,
                         onLater = actions::later, onNever = actions::never,
                     )
                 },
-                header = { item(key = "filters", span = { GridItemSpan(maxLineSpan) }) { RecFilterBar(filter, setFilter) } },
+                header = {
+                    item(key = "kind", span = { GridItemSpan(maxLineSpan) }) { KindSwitch(kind, graph.prefs::setKind) }
+                    item(key = "filters", span = { GridItemSpan(maxLineSpan) }) { RecFilterBar(filter, setFilter) }
+                },
             )
         }
     }

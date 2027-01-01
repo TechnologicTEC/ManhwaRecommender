@@ -29,4 +29,17 @@ class TitleIndexSearchTest {
     }
 
     @Test fun respectsTheLimit() = assertEquals(1, index.search("tower", limit = 1).size)
+
+    @Test fun tiesListTheFavouredSeriesFirstWithoutChangingAnythingElse() {
+        val entries = linkedMapOf(
+            "al:10" to listOf("Blade of Dawn"),   // manga, listed first in the catalogue
+            "al:11" to listOf("Blade of Dusk"),   // manhwa, same length
+            "al:12" to listOf("Blade"),           // manga, shorter: still first
+        )
+        assertEquals(listOf("al:12", "al:10", "al:11"), TitleIndex(entries).search("blade"))
+        assertEquals(listOf("al:12", "al:11", "al:10"), TitleIndex(entries, first = setOf("al:11")).search("blade"))
+        val twins = linkedMapOf("al:20" to listOf("Twin Blade"), "al:21" to listOf("Twin Blade"))
+        assertEquals(listOf("al:21", "al:20"), TitleIndex(twins, first = setOf("al:21")).candidates(listOf("Twin Blade")).map { it.key })
+        assertEquals(listOf("al:20", "al:21"), TitleIndex(twins).candidates(listOf("Twin Blade")).map { it.key })
+    }
 }

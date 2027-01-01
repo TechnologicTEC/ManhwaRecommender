@@ -19,8 +19,13 @@ interface AniListApi {
     suspend fun byIds(ids: Collection<Int>): List<SeriesRecord>
     suspend fun byMalIds(malIds: Collection<Int>): List<SeriesRecord>
     suspend fun search(query: String, limit: Int = 10): List<SeriesRecord>
-    suspend fun krByPopularity(maxEntries: Int = 5000, progress: (Int) -> Unit = {}): List<SeriesRecord>
-    suspend fun krNewest(maxEntries: Int = 1000, progress: (Int) -> Unit = {}): List<SeriesRecord>
+    /**
+     * The most popular series of one country ("KR", "JP"). AniList files light novels and one-shots under
+     * manga too; [comicsOnly] leaves them out, so the entries aren't spent on series that are never recommended.
+     */
+    suspend fun byPopularity(country: String, maxEntries: Int = 5000, comicsOnly: Boolean = false, progress: (Int) -> Unit = {}): List<SeriesRecord>
+    /** The newest entries of one country. */
+    suspend fun newest(country: String, maxEntries: Int = 1000, comicsOnly: Boolean = false, progress: (Int) -> Unit = {}): List<SeriesRecord>
 }
 
 /** AniList GraphQL. Assumes 30 req/min unless the server's headers allow more. */
@@ -39,19 +44,21 @@ class AniListClient(
     override suspend fun search(query: String, limit: Int): List<SeriesRecord> =
         page("media(search: \$q, type: MANGA, sort: SEARCH_MATCH)", "\$q: String", q = query, perPage = limit)
 
-    /** Most popular Korean manga. AniList refuses to page past 5000 entries. */
-    override suspend fun krByPopularity(maxEntries: Int, progress: (Int) -> Unit): List<SeriesRecord> =
-        krList("POPULARITY_DESC", maxEntries, progress)
+    /** Most popular series of a country. AniList refuses to page past 5000 entries. */
+    override suspend fun byPopularity(country: String, maxEntries: Int, comicsOnly: Boolean, progress: (Int) -> Unit): List<SeriesRecord> =
+        countryList(country, "POPULARITY_DESC", maxEntries, comicsOnly, progress)
 
-    /** Newest Korean entries, so brand-new series are picked up even before they're popular. */
-    override suspend fun krNewest(maxEntries: Int, progress: (Int) -> Unit): List<SeriesRecord> =
-        krList("ID_DESC", maxEntries, progress)
+    /** Newest entries of a country, so brand-new series are picked up even before they're popular. */
+    override suspend fun newest(country: String, maxEntries: Int, comicsOnly: Boolean, progress: (Int) -> Unit): List<SeriesRecord> =
+        countryList(country, "ID_DESC", maxEntries, comicsOnly, progress)
 
-    private suspend fun krList(sort: String, maxEntries: Int, progress: (Int) -> Unit): List<SeriesRecord> {
+    private suspend fun countryList(country: String, sort: String, maxEntries: Int, comicsOnly: Boolean, progress: (Int) -> Unit): List<SeriesRecord> {
+        require(country.length == 2 && country.all { it in 'A'..'Z' }) { "Not a country code: $country" }
+        if (maxEntries <= 0) return emptyList()
         val out = mutableListOf<SeriesRecord>()
         val pages = (minOf(maxEntries, 5000) + 49) / 50
         for (p in 1..pages) {
-            val (items, hasNext) = pageWithInfo("media(type: MANGA, countryOfOrigin: \"KR\", sort: $sort)", "", page = p)
+            val (items, hasNext) = pageWithInfo(listQuery(country, sort, comicsOnly), "", page = p)
             out += items
             progress(out.size)
             if (!hasNext) break
@@ -91,6 +98,10 @@ class AniListClient(
         const val ENDPOINT = "https://graphql.anilist.co"
         const val HOUR = 3_600_000L
         val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
+
+        /** The list selection for one country. `format: MANGA` is AniList's name for comics, as opposed to NOVEL and ONE_SHOT. */
+        fun listQuery(country: String, sort: String, comicsOnly: Boolean): String =
+            "media(type: MANGA, countryOfOrigin: \"$country\"" + (if (comicsOnly) ", format: MANGA" else "") + ", sort: $sort)"
 
         const val MEDIA_FIELDS = "id idMal title { romaji english native } synonyms countryOfOrigin format status " +
             "chapters startDate { year month day } isAdult coverImage { large } description(asHtml: false) genres " +

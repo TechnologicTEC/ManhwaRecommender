@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -33,6 +34,14 @@ class NavigationTest {
         listOf("For You", "Genres", "Library", "Settings").forEach { tab(it).assertExists() }
         rule.onAllNodes(isTab and hasText("Import")).assertCountEquals(0)
         tab("For You").assertIsSelected()
+    }
+
+    /** The app opens on manhwa, and the "first came out" years belong to Genres only. */
+    @Test fun forYouOpensOnManhwaAndHasNoYearFilter() {
+        rule.onNodeWithText("Manhwa").assertIsSelected()
+        rule.onNodeWithText("Manga").assertIsNotSelected()
+        rule.onAllNodesWithText("First came out").assertCountEquals(0)
+        rule.onAllNodesWithText("From: Any").assertCountEquals(0)
     }
 
     @Test fun emptyLibraryOpensImport() {
